@@ -43,6 +43,9 @@ const tourSamples: Record<string, TourSample> = {
         message: "list index out of range",
         line_number: 2,
         code_snippet: "print(numbers[3])",
+        friendly_title: "That position doesn't exist in the list",
+        friendly_message:
+          "On line 2, you ask for an item by its position with [ ], but the list doesn't have an item at that position.",
       },
       error_id: null,
     },
@@ -71,6 +74,9 @@ const tourSamples: Record<string, TourSample> = {
         message: "Index 3 out of bounds for length 3",
         line_number: 4,
         code_snippet: "System.out.println(numbers[3]);",
+        friendly_title: "That position doesn't exist in the array",
+        friendly_message:
+          "On line 4, you ask for an item by its position with [ ], but the array doesn't have an item at that position.",
       },
       error_id: null,
     },
@@ -93,6 +99,9 @@ const tourSamples: Record<string, TourSample> = {
         message: "Cannot read properties of undefined (reading 'toFixed')",
         line_number: 2,
         code_snippet: "console.log(numbers[3].toFixed(1));",
+        friendly_title: "The value is undefined, so it has no .toFixed",
+        friendly_message:
+          "On line 2, you use .toFixed on a value, but that value is undefined, which means \"no value\".",
       },
       error_id: null,
     },
@@ -238,7 +247,7 @@ const buildSteps = (options: TourOptions, tour: Driver): DriveStep[] => {
       popover: {
         title: "What happened and where",
         description:
-          'This explains the error in plain words. "Go to line" jumps straight to the line to look at.',
+          'This explains the error in plain words, without the jargon. "Go to line" jumps straight to the line Python stopped at.',
         side: "left",
       },
     },

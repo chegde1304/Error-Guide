@@ -5,9 +5,13 @@
 // runs code and works through the debugging assistant.
 export interface ExecutionError {
   error_type: string;
-  message: string;
+  message: string; // Python's own message, shown in the Output panel
   line_number: number | null;
   code_snippet: string | null;
+  // The same error in plain English for beginners, shown in the hint box.
+  // Optional so results saved before this existed still display.
+  friendly_title?: string;
+  friendly_message?: string;
 }
 
 export interface ExecutionResponse {

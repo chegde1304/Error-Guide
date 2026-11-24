@@ -1,0 +1,62 @@
+import pytest
+
+from debugger.analysis import analyse
+from debugger.explain import explain
+from debugger.runner import run_student_code
+from evals.cases import CASES
+
+MORE = {
+    "none-round": ("x = None\nprint(round(x, 1))\n", "round() was not given a number"),
+    "none-attr": ("x = None\nx.append(1)\n", "The value is None, so it has no .append"),
+    "int-call": ("n = 5\nn()\n", "An integer can't be called like a function"),
+    "len-int": ("print(len(5))\n", "len() can't measure an integer"),
+    "missing-arg": ("def f(a, b):\n    return a\nf(1)\n", "f() was called without all the values it needs"),
+    "str-lt-int": ('print("3" < 4)\n', "Python can't compare these two values with <"),
+    "unpack": ("a, b = [1, 2, 3]\n", "More values than variables"),
+    "eof": ("x = input()\n", "The program asked for input but there was none"),
+    "paren": ('print("hi"\n', "A bracket ( is opened but never closed"),
+    "quote": ('print("hi)\n', "A piece of text is missing its closing quote"),
+    "module": ("import numpi\n", "Python can't find a module called numpi"),
+    "unknown": ('raise RuntimeError("boom")\n', "Your program stopped with a RuntimeError"),
+}
+
+
+def friendly_for(code, stdin=""):
+    report = analyse(run_student_code(code, stdin=stdin, timeout_s=2))
+    return report, explain(report)
+
+
+@pytest.mark.parametrize("case", CASES, ids=lambda c: c.id)
+def test_every_common_bug_gets_a_plain_explanation_without_the_answer(case):
+    report, f = friendly_for(case.code, case.stdin)
+    assert f is not None and f.title and f.message
+    text = f"{f.title} {f.message}"
+    # No Python jargon a beginner can't read, and none of Python's suggestions.
+    for jargon in ("Traceback", "NoneType", "subscriptable", "operand", "literal", "Did you mean", "Maybe you meant"):
+        assert jargon not in text, (jargon, text)
+    for giveaway in report.giveaways:
+        assert giveaway not in text.replace(case.code, ""), (giveaway, text)
+    if report.line:
+        assert f"line {report.line}" in f.message
+
+
+@pytest.mark.parametrize("key", MORE)
+def test_specific_wording(key):
+    code, title = MORE[key]
+    _, f = friendly_for(code)
+    assert f.title == title
+
+
+def test_typo_explanation_does_not_name_the_real_variable():
+    _, f = friendly_for("total = 0\nprint(totl)\n")
+    assert "totl" in f.message and "total" not in f.message
+
+
+def test_assignment_in_if_hides_pythons_suggestion():
+    _, f = friendly_for("x = 5\nif x = 5:\n    print(1)\n")
+    assert "==" not in f.title + f.message
+
+
+def test_no_error_gives_nothing():
+    report, f = friendly_for('print("ok")\n')
+    assert f is None

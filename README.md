@@ -74,6 +74,10 @@ cd src/frontend && npm ci && npm run dev
   hint** button (for crashes and timeouts), and a card with the stage 1
   question and a **Look at line N** button. The chat box, replies, "Show me
   the answer" and the explanation panel are gone.
+- The error box (**What happened**) explains the error in plain English
+  instead of showing Python's message, e.g. "round() was not given a number:
+  On line 8, you call round() on None (which means "no value"). round() only
+  works on numbers." Python's own message is still in the Output panel.
 - The editor highlights the line the hint points at, which can differ from
   the line Python stopped at (e.g. `input()` two lines above `age + 1`).
 - A collapsible **Input for your program** box feeds `input()` calls.
@@ -85,8 +89,8 @@ cd src/frontend && npm ci && npm run dev
 ## Tests
 
 ```bash
-python -m pytest -q tests/backend        # 71 tests, from the project root (needs src/backend/requirements.txt)
-cd src/frontend && npx vitest run        # 5 tests in tests/frontend (needs npm ci first)
+python -m pytest -q tests/backend        # 104 tests, from the project root (needs src/backend/requirements.txt)
+cd src/frontend && npx vitest run        # 7 tests in tests/frontend (needs npm ci first)
 cd src/backend && python -m evals.run_eval   # live: 18 common bugs through the chosen model, needs its key
 ```
 

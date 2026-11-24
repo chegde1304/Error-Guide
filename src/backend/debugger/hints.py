@@ -48,10 +48,12 @@ class Stage1Hint:
         return asdict(self)
 
 
-_SUGGESTION_RE = re.compile(r"\.?\s*Did you mean:?[^?]*\?\s*$")
+_SUGGESTION_RE = re.compile(r"\.?\s*(Did you mean|Maybe you meant)\b.*$")
 
 
 def strip_suggestion(message: str | None) -> str | None:
+    """Python's message without its 'Did you mean' / 'Maybe you meant' suggestion,
+    which is the answer and is held back at stage 1."""
     if not message:
         return message
     return _SUGGESTION_RE.sub("", message).rstrip()

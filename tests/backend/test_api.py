@@ -41,6 +41,8 @@ def test_execute_error_runs_through_piston_and_hides_suggestion(client):
     assert err["line_number"] == 2
     assert err["code_snippet"] == "if word.isvowel():"
     assert err["message"] == "'str' object has no attribute 'isvowel'"
+    assert err["friendly_title"] == "This string has nothing called isvowel"
+    assert "line 2" in err["friendly_message"] and "islower" not in err["friendly_message"]
 
 
 def test_execute_timeout(client):

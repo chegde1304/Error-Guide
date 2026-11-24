@@ -912,21 +912,27 @@ function App() {
                             className="rounded-box border border-error/40 bg-error/10 px-3 py-2 text-sm"
                             role="alert"
                           >
-                            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-                              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
+                            <div className="flex flex-wrap items-start gap-x-4 gap-y-2">
+                              {/* The error in plain English for beginners. Python's own
+                                  message stays in the Output panel, like a real terminal. */}
+                              <div className="flex min-w-0 flex-1 items-start gap-2">
                                 <AlertCircle
                                   size={17}
-                                  className="shrink-0 text-error"
+                                  className="mt-0.5 shrink-0 text-error"
                                 />
-                                <p className="text-xs font-semibold tracking-wide text-base-content/60">
-                                  WHAT HAPPENED
-                                </p>
-                                <p className="font-medium">
-                                  {result.error.error_type}
-                                </p>
-                                <p className="min-w-0 text-base-content/75">
-                                  {result.error.message}
-                                </p>
+                                <div className="min-w-0">
+                                  <p className="text-xs font-semibold tracking-wide text-base-content/60">
+                                    WHAT HAPPENED
+                                  </p>
+                                  <p className="font-medium">
+                                    {result.error.friendly_title ??
+                                      result.error.error_type}
+                                  </p>
+                                  <p className="text-base-content/75">
+                                    {result.error.friendly_message ??
+                                      result.error.message}
+                                  </p>
+                                </div>
                               </div>
 
                               <div className="ml-auto flex shrink-0 items-center gap-2">

@@ -25,7 +25,14 @@ student code ─► runner.py ─► analysis.py ─► hints.py ─────
    line 6, after it is used on line 3". It also collects **giveaways**: the
    real names that would be the answer (Python's own "Did you mean" suggestion,
    close matches from `dir(str)`, similar defined variable names).
-3. **hints.py** makes one model call through **providers.py**: Claude by
+3. **explain.py** (no AI) rewrites Python's message in plain English for the
+   error box, e.g. `TypeError: type NoneType doesn't define __round__ method`
+   becomes "round() was not given a number. On line 8, you call round() on
+   None (which means "no value"). round() only works on numbers." It covers
+   the errors first-years hit most, with a general sentence for anything
+   else. It says only what Python said, never why or how to fix it, and drops
+   Python's "Did you mean" suggestions.
+4. **hints.py** makes one model call through **providers.py**: Claude by
    default (`claude-opus-5-5`, adaptive thinking, effort `medium`), or Gemini
    with `DEBUGGER_PROVIDER=gemini` (`gemini-3.5-flash`, free tier). Both use
    the same prompt and the same structured output. The model first states, privately, the
@@ -33,13 +40,13 @@ student code ─► runner.py ─► analysis.py ─► hints.py ─────
    student's misconception and its own list of giveaway words, then writes the
    question. Only the question reaches the student; the rest is kept for
    teachers and for later stages.
-4. **guardrails.py** checks every question: exactly one question, ≤ 45 words,
+5. **guardrails.py** checks every question: exactly one question, ≤ 45 words,
    plain text, anchored to a line or identifier from the student's code, no
    "you should / instead / did you mean / replace", and none of the giveaway
    words (from the analysis *and* the model). A failing question is sent back
    once with the reasons; if it fails again, or the API is unavailable,
    **fallback.py** gives a safe rule-based question.
-5. The student never sees Python's "Did you mean: 'islower'?" line at stage 1,
+6. The student never sees Python's "Did you mean: 'islower'?" line at stage 1,
    since that is the answer.
 
 The prompt is in `debugger/prompts.py` (`PROMPT_VERSION = "stage1-v1"`).
@@ -62,7 +69,7 @@ Routes (`app/main.py`):
 | Route | Does |
 | --- | --- |
 | `GET /health` | `{"status": "ok"}` |
-| `POST /api/execute` | `{code, stdin?, language?}` → runs it in Piston, returns stdout, stderr and the parsed error (Python's "Did you mean" suggestion removed) |
+| `POST /api/execute` | `{code, stdin?, language?}` → runs it in Piston, returns stdout, stderr and the parsed error: Python's message (suggestions removed) plus `friendly_title` / `friendly_message` in plain English |
 | `POST /api/hints/stage1` | `{code, stdin, execution}` (the run the student already has) → `{question, error_type, error_line, cause_line, source}` |
 
 ## Tests and eval

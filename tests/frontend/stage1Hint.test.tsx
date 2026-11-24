@@ -2,7 +2,7 @@
 // leading question about the error. There is no chat.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, screen } from "@testing-library/react";
+import { cleanup, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import axios from "axios";
 import {
@@ -59,6 +59,9 @@ const crash: ExecutionResponse = {
     message: "'str' object has no attribute 'isvowel'",
     line_number: 2,
     code_snippet: "if word.isvowel():",
+    friendly_title: "This string has nothing called isvowel",
+    friendly_message:
+      "On line 2, you use .isvowel on a string (text). Python looked for something called isvowel on it and couldn't find one.",
   },
   error_id: null,
 };
@@ -114,6 +117,33 @@ describe("stage 1 hint", () => {
     expect(screen.queryByRole("button", { name: /Give me a hint/ })).toBeNull();
     expect(screen.queryByPlaceholderText(/Reply/)).toBeNull();
     expect(screen.queryByRole("button", { name: /Send/ })).toBeNull();
+  });
+
+  it("explains the error in plain English instead of Python's message", async () => {
+    mockExecuteCode.mockResolvedValue(crash);
+    const user = userEvent.setup();
+    renderStudentApp();
+    await logInAsStudent(user);
+    await runCode(user);
+    const box = await screen.findByRole("alert");
+    expect(within(box).getByText("This string has nothing called isvowel")).toBeTruthy();
+    expect(within(box).getByText(/couldn't find one/)).toBeTruthy();
+    expect(within(box).queryByText("AttributeError")).toBeNull();
+    expect(within(box).queryByText(/object has no attribute/)).toBeNull();
+    // Python's own message is still in the Output panel.
+    const output = screen.getByRole("log", { name: "Program output" });
+    expect(within(output).getByText(/AttributeError: 'str' object has no attribute 'isvowel'/)).toBeTruthy();
+  });
+
+  it("falls back to Python's message for results saved before explanations existed", async () => {
+    const { friendly_title: _t, friendly_message: _m, ...oldError } = crash.error!;
+    mockExecuteCode.mockResolvedValue({ ...crash, error: oldError });
+    const user = userEvent.setup();
+    renderStudentApp();
+    await logInAsStudent(user);
+    await runCode(user);
+    const box = await screen.findByRole("alert");
+    expect(within(box).getByText("AttributeError")).toBeTruthy();
   });
 
   it("asks about the code that was run, even after the student edits it", async () => {

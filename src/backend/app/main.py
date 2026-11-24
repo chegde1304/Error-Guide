@@ -19,6 +19,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 from debugger.analysis import analyse
+from debugger.explain import explain
 from debugger.hints import hint_for_run, strip_suggestion
 from debugger.runner import RunResult, SandboxUnavailable, run_student_code
 
@@ -44,9 +45,12 @@ app.add_middleware(
 
 class ExecutionError(BaseModel):
     error_type: str
-    message: str
+    message: str  # Python's own message, without its "Did you mean" suggestion
     line_number: int | None
     code_snippet: str | None
+    # The same error in plain English for beginners (debugger/explain.py).
+    friendly_title: str
+    friendly_message: str
 
 
 class ExecutionResponse(BaseModel):
@@ -109,12 +113,15 @@ async def execute(req: ExecuteRequest) -> ExecutionResponse:
     report = analyse(run)
     error = None
     if report.kind in ("runtime", "syntax"):
+        friendly = explain(report)
         error = ExecutionError(
             error_type=report.error_type or "Error",
             # Python's "Did you mean: 'x'?" is the answer, so it is held back at stage 1.
             message=strip_suggestion(report.message) or "",
             line_number=report.line,
             code_snippet=report.line_text,
+            friendly_title=friendly.title,
+            friendly_message=friendly.message,
         )
     status = "TO" if run.timed_out else ("RE" if error else None)
     return ExecutionResponse(
