@@ -113,6 +113,12 @@ def _r(error_type: str, pattern: str):
 
 RULES: list[Rule] = [
     # ---- NameError / UnboundLocalError ----
+    # Python 3.12+ adds "Did you forget to import 'math'?" when the name is a standard module.
+    _r("NameError", r"^name '(?P<n>\w+)' is not defined\. Did you forget to import '(?P<mod>[\w.]+)'")(lambda m, at: (
+        f"{m['n']} is a module that hasn't been imported",
+        f"{at} you use {m['n']}. Python has a built-in module called {m['mod']}, but a module can only "
+        "be used after the program has imported it, and Python hasn't seen that happen before this line.",
+    )),
     _r("NameError", r"^name '(?P<n>\w+)' is not defined")(lambda m, at: (
         f"Python doesn't know the name {m['n']}",
         f"{at} you use {m['n']}, but at that point Python has not seen any variable or function "

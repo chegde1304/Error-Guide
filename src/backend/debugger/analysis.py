@@ -194,6 +194,12 @@ def _facts_name(code: str, msg: str, report: ErrorReport) -> None:
     if not m:
         return
     name = m.group("name")
+    imp = re.search(r"Did you forget to import '([\w.]+)'", msg)
+    if imp:
+        report.facts.append(
+            f"Python reports that '{imp.group(1)}' is a standard library module that the program "
+            f"uses without importing it first."
+        )
     defined = _names_defined_in(code)
     if name in defined:
         first = min(defined[name])

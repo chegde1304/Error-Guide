@@ -17,6 +17,8 @@ MORE = {
     "paren": ('print("hi"\n', "A bracket ( is opened but never closed"),
     "quote": ('print("hi)\n', "A piece of text is missing its closing quote"),
     "module": ("import numpi\n", "Python can't find a module called numpi"),
+    "no-import": ("r = 3\narea = math.pi * r ** 2\n", "math is a module that hasn't been imported"),
+    "import-too-late": ("print(random.randint(1, 6))\nimport random\n", "random is a module that hasn't been imported"),
     "unknown": ('raise RuntimeError("boom")\n', "Your program stopped with a RuntimeError"),
 }
 
