@@ -71,3 +71,31 @@ def test_student_view_hides_python_suggestion():
     hint = generate_stage1_hint(CODE, model=ClaudeHintModel(FakeClient([draft(GOOD)])))
     assert "Did you mean" in hint.error_message
     assert hint.student_view()["error_message"] == "'str' object has no attribute 'isvowel'"
+
+
+def test_lowercase_true_gets_the_model_question_not_the_fallback(caplog):
+    code = 'done = true\nif done:\n    print("finished")\n'
+    q = "On line 1 you set done to true. Where in your program is a value called true created?"
+    client = FakeClient([draft(q, giveaways=())])
+    with caplog.at_level("INFO"):
+        hint = generate_stage1_hint(code, model=ClaudeHintModel(client, "claude-haiku-5-5"))
+    assert hint.source == "model" and hint.question == q
+    assert "on attempt 1" in caplog.text
+
+
+def test_haiku_request_has_no_fallbacks_but_opus_does():
+    haiku, opus = FakeClient([draft(GOOD)]), FakeClient([draft(GOOD)])
+    generate_stage1_hint(CODE, model=ClaudeHintModel(haiku, "claude-haiku-5-5"))
+    generate_stage1_hint(CODE, model=ClaudeHintModel(opus))
+    assert "fallbacks" not in haiku.calls[0] and "betas" not in haiku.calls[0]
+    assert opus.calls[0]["fallbacks"] == "default"
+
+
+def test_fallback_reason_is_logged(caplog):
+    leaky = draft("On line 2, did you mean isupper?")
+    client = FakeClient([leaky, leaky])
+    with caplog.at_level("INFO"):
+        hint = generate_stage1_hint(CODE, model=ClaudeHintModel(client))
+    assert hint.source == "fallback"
+    assert "rejected by guardrails" in caplog.text
+    assert "used the fallback question" in caplog.text

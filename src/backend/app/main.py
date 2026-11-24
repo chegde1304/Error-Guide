@@ -23,6 +23,12 @@ from debugger.explain import explain
 from debugger.hints import hint_for_run, strip_suggestion
 from debugger.runner import RunResult, SandboxUnavailable, run_student_code
 
+# Uvicorn only sets up its own loggers; without this the debugger's messages
+# (including why a fallback question was used) never reach the container log.
+logging.basicConfig(
+    level=os.environ.get("DEBUGGER_LOG_LEVEL", "INFO").upper(),
+    format="%(levelname)s:     %(name)s: %(message)s",
+)
 log = logging.getLogger("debugger.api")
 MAX_CODE_CHARS = 20_000
 MAX_STDIN_CHARS = 5_000

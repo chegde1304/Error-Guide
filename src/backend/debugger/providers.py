@@ -3,7 +3,8 @@
 Pick one with DEBUGGER_PROVIDER:
 
 * claude (default): Anthropic's Claude, needs ANTHROPIC_API_KEY.
-  Model from DEBUGGER_MODEL (default claude-opus-5-5), effort from DEBUGGER_EFFORT.
+  Model from DEBUGGER_MODEL (default claude-opus-5-5, or claude-haiku-5-5 for
+  a cheaper option), effort from DEBUGGER_EFFORT.
 * gemini: Google's Gemini API, needs GEMINI_API_KEY. Has a free tier.
   Model from GEMINI_MODEL (default gemini-3.5-flash).
 
@@ -50,11 +51,13 @@ class ClaudeHintModel:
         self.name = f"claude:{model}"
 
     def draft(self, code: str, report: ErrorReport, feedback: str | None) -> HintDraft:
+        # Server-side refusal fallback exists for Opus/Sonnet/Fable, not for Haiku.
+        fallback = {} if "haiku" in self.model else {
+            "betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default"}
         response = self.client.beta.messages.parse(
             model=self.model,
             max_tokens=16000,
-            betas=["server-side-fallback-2026-07-01"],
-            fallbacks="default",
+            **fallback,
             thinking={"type": "adaptive"},
             output_config={"effort": self.effort},
             system=[{"type": "text", "text": SYSTEM_PROMPT, "cache_control": {"type": "ephemeral"}}],

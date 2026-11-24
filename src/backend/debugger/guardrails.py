@@ -64,8 +64,13 @@ def check_question(
         term = term.strip()
         if len(term) < 3 or term in student_tokens:
             continue
-        if re.search(rf"(?<![A-Za-z0-9_]){re.escape(term)}(?![A-Za-z0-9_])", q, flags=re.IGNORECASE):
-            problems.append(f"It mentions '{term}', which gives the answer away.")
+        # Case-insensitive, so "TRUE" or "True" is caught, but quoting the student's own
+        # spelling back is fine: for `done = true` the giveaway is True, and the question
+        # has to be able to say "true".
+        for match in re.finditer(rf"(?<![A-Za-z0-9_]){re.escape(term)}(?![A-Za-z0-9_])", q, flags=re.IGNORECASE):
+            if match.group(0) not in student_tokens:
+                problems.append(f"It mentions '{term}', which gives the answer away.")
+                break
 
     if not _is_anchored(q, code):
         problems.append(

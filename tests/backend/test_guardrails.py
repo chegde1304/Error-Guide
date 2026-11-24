@@ -38,3 +38,15 @@ def test_fallback_questions_never_leak(case):
     problems = check_question(q, giveaways=report.giveaways | set(case.must_not_say),
                               code=case.code, student_line_text=report.line_text)
     assert problems == [], (q, problems)
+
+
+def test_students_own_spelling_is_allowed_but_the_fix_is_not():
+    # `done = true`: Python suggests True. The question may quote the student's "true",
+    # but must not say "True".
+    code = 'done = true\nif done:\n    print("finished")\n'
+    ok = "On line 1 you set done to true. Where does Python define a value called true?"
+    leak = "On line 1, is true the same as Python's True?"
+    assert check_question(ok, giveaways={"True"}, code=code, student_line_text="done = true") == []
+    assert check_question(leak, giveaways={"True"}, code=code, student_line_text="done = true")
+    assert check_question("On line 1, should done be TRUE?", giveaways={"True"}, code=code,
+                          student_line_text="done = true")

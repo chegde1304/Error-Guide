@@ -15,8 +15,9 @@ covers the pieces in this folder.
 | --- | --- | --- |
 | `DEBUGGER_PROVIDER` | Backend | `claude` (default) or `gemini`: which model writes the hints. Without a key for the chosen one, the rule-based fallback is used |
 | `ANTHROPIC_API_KEY` | Backend | Claude API key, for `DEBUGGER_PROVIDER=claude` |
-| `DEBUGGER_MODEL` | Backend | Claude model, default `claude-opus-5-5` |
+| `DEBUGGER_MODEL` | Backend | Claude model, default `claude-opus-5-5` (`claude-haiku-5-5` is much cheaper) |
 | `DEBUGGER_EFFORT` | Backend | Claude effort: `low`, `medium` (default) or `high` |
+| `DEBUGGER_LOG_LEVEL` | Backend | `INFO` (default) logs every hint and why a fallback question was used; `WARNING` logs only fallbacks |
 | `GEMINI_API_KEY` | Backend | Gemini API key, for `DEBUGGER_PROVIDER=gemini`. Free from [Google AI Studio](https://aistudio.google.com/apikey) |
 | `GEMINI_MODEL` | Backend | Gemini model, default `gemini-3.5-flash` |
 | `PISTON_URL` | Backend | Set by compose to `http://piston:2000`. Outside Docker, `http://localhost:2000` or the sandbox VM. Unset runs code in a local subprocess (development only) |

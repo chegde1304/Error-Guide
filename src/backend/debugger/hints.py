@@ -91,6 +91,7 @@ def hint_for_report(code: str, report: ErrorReport, model: HintModel | None = No
     }
     if model is None:
         internal["fallback_reason"] = "no API key configured for the chosen provider"
+        log.warning("stage 1 used the fallback question: %s", internal["fallback_reason"])
         return Stage1Hint(**base, question=fallback_question(report), cause_line=report.line,
                           source="fallback", internal=internal)
 
@@ -108,6 +109,7 @@ def hint_for_report(code: str, report: ErrorReport, model: HintModel | None = No
             draft.question, giveaways=giveaways, code=code, student_line_text=report.line_text
         )
         if not problems:
+            log.info("stage 1 hint from %s on attempt %d", model.name, attempt)
             internal.update(
                 root_cause=draft.root_cause,
                 misconception=draft.misconception,
@@ -118,11 +120,14 @@ def hint_for_report(code: str, report: ErrorReport, model: HintModel | None = No
             )
             return Stage1Hint(**base, question=draft.question.strip(), cause_line=draft.cause_line,
                               source="model", internal=internal)
+        log.warning("stage 1 attempt %d rejected by guardrails: %r -> %s",
+                    attempt, draft.question, "; ".join(problems))
         rejected.append({"question": draft.question, "problems": problems})
         feedback = "\n".join(f"- {p}" for p in problems)
     else:
         internal["fallback_reason"] = "model questions failed the guardrails"
 
     internal["rejected"] = rejected
+    log.warning("stage 1 used the fallback question (%s): %s", model.name, internal["fallback_reason"])
     return Stage1Hint(**base, question=fallback_question(report), cause_line=report.line,
                       source="fallback", internal=internal)
