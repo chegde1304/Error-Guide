@@ -52,9 +52,36 @@ def test_typo_explanation_does_not_name_the_real_variable():
     assert "totl" in f.message and "total" not in f.message
 
 
-def test_assignment_in_if_hides_pythons_suggestion():
+# Syntax errors: the box follows Python's own suggestion instead of a generic message.
+SYNTAX = {
+    "comma": ("scores = [10, 20 30, 40]\n", "Python thinks a comma (,) is missing"),
+    "if-assign": ("x = 5\nif x = 5:\n    print(1)\n", "A single = is used where Python expected a comparison"),
+    "print-no-brackets": ('print "hi"\n', "print needs round brackets"),
+    "curly-quotes": ("print(\u201chi\u201d)\n", "There are curly quote marks in your code"),
+    "return-outside": ("return 5\n", "return is only allowed inside a function"),
+    "break-outside": ("break\n", "break is only allowed inside a loop"),
+}
+
+
+@pytest.mark.parametrize("key", SYNTAX)
+def test_syntax_error_wording_follows_pythons_suggestion(key):
+    code, title = SYNTAX[key]
+    report, f = friendly_for(code)
+    assert report.error_type in ("SyntaxError", "IndentationError", "TabError")
+    assert f.title == title, f
+    assert f"line {report.line}" in f.message
+    for jargon in ("Did you mean", "Maybe you meant", "Perhaps you forgot", "literal"):
+        assert jargon not in f.title + f.message
+
+
+def test_different_syntax_errors_get_different_messages():
+    messages = {friendly_for(code)[1].message for code, _ in SYNTAX.values()}
+    assert len(messages) == len(SYNTAX)
+
+
+def test_assignment_in_if_mentions_comparison():
     _, f = friendly_for("x = 5\nif x = 5:\n    print(1)\n")
-    assert "==" not in f.title + f.message
+    assert "==" in f.message
 
 
 def test_no_error_gives_nothing():

@@ -30,8 +30,11 @@ student code ─► runner.py ─► analysis.py ─► hints.py ─────
    becomes "round() was not given a number. On line 8, you call round() on
    None (which means "no value"). round() only works on numbers." It covers
    the errors first-years hit most, with a general sentence for anything
-   else. It says only what Python said, never why or how to fix it, and drops
-   Python's "Did you mean" suggestions.
+   else. It says only what Python said, never why or how to fix it. For
+   runtime errors it drops Python's "Did you mean" suggestions (they are the
+   answer). For syntax errors it follows Python's suggestion instead, so
+   "invalid syntax. Perhaps you forgot a comma?" becomes "Python thinks a
+   comma (,) is missing", and `if x = 5:` gets a message about `=` vs `==`.
 4. **hints.py** makes one model call through **providers.py**: Claude by
    default (`claude-opus-5-5`, adaptive thinking, effort `medium`), or Gemini
    with `DEBUGGER_PROVIDER=gemini` (`gemini-3.5-flash`, free tier). Both use

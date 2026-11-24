@@ -10,7 +10,12 @@ The rules are deliberate:
 * Say what Python said, in plain words, and nothing more. The explanation
   describes what happened and where; it never says why it happened or how to
   fix it. Finding the cause is the job of the stage 1 question.
-* Never repeat Python's "Did you mean ...?" suggestions, which are the answer.
+* For runtime errors, never repeat Python's "Did you mean ...?" suggestions
+  (e.g. the real variable name), which are the answer.
+* For syntax errors, do use Python's suggestion ("Perhaps you forgot a
+  comma?", "Maybe you meant '=='..."), explained in plain words. Here the
+  suggestion is part of what Python is telling the student about how it read
+  the line, and the generic "Python couldn't read this line" says too little.
 * Every error gets something readable: specific wording for the errors
   first-years hit most often, and a general sentence per error type otherwise.
 
@@ -262,6 +267,79 @@ RULES: list[Rule] = [
         "that name.",
     )),
     # ---- Syntax ----
+    # Python's own suggestions first: they say the most about what went wrong.
+    _r("SyntaxError", r"Perhaps you forgot a comma")(lambda m, at: (
+        "Python thinks a comma (,) is missing",
+        f"{at} Python found two things next to each other with nothing between them, and thinks a "
+        "comma (,) may be missing, for example between the items of a list or the values inside "
+        "the brackets of a function call.",
+    )),
+    _r("SyntaxError", r"^cannot assign to (?P<what>.+?) here\. Maybe you meant '==' instead of '='")(lambda m, at: (
+        "A single = is used where Python expected a comparison",
+        f"{at} there is an = with a {m['what']} on its left. A single = stores a value in a "
+        "variable, so Python thinks you may have meant ==, which checks whether two values are equal.",
+    )),
+    _r("SyntaxError", r"Maybe you meant '==' or ':=' instead of '='")(lambda m, at: (
+        "A single = is used where Python expected a comparison",
+        f"{at} there is a single = in a place where Python expected a comparison, such as after if "
+        "or while. A single = stores a value in a variable, while == checks whether two values are equal.",
+    )),
+    _r("SyntaxError", r"^Missing parentheses in call to '(?P<f>\w+)'")(lambda m, at: (
+        f"{m['f']} needs round brackets",
+        f"{at} you use {m['f']} without round brackets ( ). In Python 3, {m['f']} is a function, so "
+        f"Python expects what comes after it to be inside brackets, like {m['f']}(...).",
+    )),
+    _r("SyntaxError", r"^invalid character '(?P<c>[\u2018\u2019\u201c\u201d])'")(lambda m, at: (
+        "There are curly quote marks in your code",
+        f"{at} there is a curly quote mark {m['c']}. This often happens when code is copied from a "
+        "document or a website. Python only understands straight quote marks: \" and '.",
+    )),
+    _r("SyntaxError", r"^invalid character '(?P<c>.)'")(lambda m, at: (
+        f"Python doesn't understand the character {m['c']}",
+        f"{at} there is a character {m['c']} that Python can't read. It may look like a normal "
+        "symbol but be a different character, which often happens with copied code.",
+    )),
+    _r("SyntaxError", r"^invalid decimal literal")(lambda m, at: (
+        "A number has letters stuck to it",
+        f"{at} something starts with a number and has letters straight after it (like 2nd). Python "
+        "reads anything that starts with a digit as a number, and names can't start with a digit.",
+    )),
+    _r("SyntaxError", r"^'(?P<kw>return|yield)' outside function")(lambda m, at: (
+        f"{m['kw']} is only allowed inside a function",
+        f"{at} you use {m['kw']}, but Python doesn't see this line as part of any function.",
+    )),
+    _r("SyntaxError", r"^'(?P<kw>break|continue)' (?:outside loop|not properly in loop)")(lambda m, at: (
+        f"{m['kw']} is only allowed inside a loop",
+        f"{at} you use {m['kw']}, but Python doesn't see this line as part of a for or while loop.",
+    )),
+    _r("SyntaxError", r"^expected 'except' or 'finally' block")(lambda m, at: (
+        "A try block is missing its except part",
+        f"{at} Python expected an except: (or finally:) block to come after the try: block, and "
+        "didn't find one.",
+    )),
+    _r("SyntaxError", r"^expected 'else' after 'if' expression")(lambda m, at: (
+        "An if inside a value needs an else",
+        f"{at} if is used inside a value on the same line (for example after =). Written that way, "
+        "Python needs an else part as well.",
+    )),
+    _r("SyntaxError", r"^closing parenthesis '(?P<c>.)' does not match opening parenthesis '(?P<o>.)'")(lambda m, at: (
+        "The brackets don't match",
+        f"{at} a bracket opened with {m['o']} is closed with {m['c']}. Each bracket has to be closed "
+        "by the same kind of bracket.",
+    )),
+    _r("SyntaxError", r"^unexpected character after line continuation character")(lambda m, at: (
+        "There is something after a backslash (\\)",
+        f"{at} there is a backslash \\ with more code after it on the same line. Outside of text, a "
+        "backslash tells Python the line carries on onto the next line.",
+    )),
+    _r("SyntaxError", r"^expected argument value expression")(lambda m, at: (
+        "A value is missing after =",
+        f"{at} there is an = inside the brackets with no value after it.",
+    )),
+    _r("SyntaxError", r"^f-string: expecting '}'")(lambda m, at: (
+        "A { in an f-string is never closed",
+        f"{at} the f-string has an opening {{ with no matching }} after it.",
+    )),
     _r("SyntaxError", r"^expected ':'")(lambda m, at: (
         "Python expected a colon (:)",
         f"{at} Python expected a colon (:), which has to end lines like if, else, for, while and "
@@ -278,10 +356,6 @@ RULES: list[Rule] = [
     _r("SyntaxError", r"^unterminated (?:triple-quoted )?string literal")(lambda m, at: (
         "A piece of text is missing its closing quote",
         f"{at} some text starts with a quote mark but doesn't have a matching quote mark to end it.",
-    )),
-    _r("SyntaxError", r"^Missing parentheses in call to '(?P<f>\w+)'")(lambda m, at: (
-        f"{m['f']} is written without brackets",
-        f"{at} you use {m['f']} without round brackets ( ) around what comes after it.",
     )),
     _r("SyntaxError", r"^cannot assign to (?P<what>.+?)(?:\s*here)?\.?(?: Maybe.*)?$")(lambda m, at: (
         f"Python can't store a value into a {m['what']}",
@@ -345,7 +419,10 @@ def explain(report: ErrorReport) -> FriendlyError | None:
         return None
 
     at = f"On line {report.line}," if report.line else "Somewhere in your program,"
-    message = _clean(report.message or "")
+    raw = report.message or ""
+    # Syntax errors keep Python's suggestion; runtime errors lose it (see the module docstring).
+    syntax = report.error_type in ("SyntaxError", "IndentationError", "TabError")
+    message = raw if syntax else _clean(raw)
     for error_type, pattern, build in RULES:
         if report.error_type == error_type:
             m = pattern.search(message)
