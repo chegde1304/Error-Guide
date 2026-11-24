@@ -84,3 +84,29 @@ def test_stage1_without_error_is_rejected(client):
     run = client.post("/api/execute", json={"code": "print(1)\n"}).json()
     r = client.post("/api/hints/stage1", json={"code": "print(1)\n", "execution": run})
     assert r.status_code == 422
+
+
+def _crash(client):
+    return client.post("/api/execute", json={"code": ISVOWEL, "stdin": "a\n", "language": "Python"}).json()
+
+
+def test_followup_without_a_model_uses_the_rule_based_question(client):
+    run = _crash(client)
+    r = client.post("/api/hints/followup", json={
+        "code": ISVOWEL, "stdin": "a\n",
+        "execution": {k: run[k] for k in ("stdout", "stderr", "exit_code", "timed_out")},
+        "turns": [{"question": "Is isvowel a string method?", "reply": "not sure"}],
+    })
+    body = r.json()
+    assert r.status_code == 200
+    assert body["kind"] == "question" and body["source"] == "fallback" and body["turn"] == 1
+    assert body["final"] is False and "root_cause" not in body
+
+
+def test_followup_needs_a_reply(client):
+    run = _crash(client)
+    r = client.post("/api/hints/followup", json={
+        "code": ISVOWEL, "execution": {k: run[k] for k in ("stdout", "stderr", "exit_code", "timed_out")},
+        "turns": [],
+    })
+    assert r.status_code == 422

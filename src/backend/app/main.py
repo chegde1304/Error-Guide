@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field
 
 from debugger.analysis import analyse
 from debugger.explain import explain
+from debugger.followup import followup_for_run
 from debugger.hints import hint_for_run, strip_suggestion
 from debugger.runner import RunResult, SandboxUnavailable, run_student_code
 
@@ -33,7 +34,7 @@ log = logging.getLogger("debugger.api")
 MAX_CODE_CHARS = 20_000
 MAX_STDIN_CHARS = 5_000
 
-app = FastAPI(title="Error Guide API - stage 1 hints")
+app = FastAPI(title="Error Guide API - progressive hints")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
@@ -88,6 +89,29 @@ class Stage1Request(BaseModel):
     code: str = Field(max_length=MAX_CODE_CHARS)
     stdin: str = Field(default="", max_length=MAX_STDIN_CHARS)
     execution: RunForHint
+
+
+class HintTurn(BaseModel):
+    question: str = Field(max_length=1_000)
+    reply: str = Field(min_length=1, max_length=1_000)
+
+
+class FollowUpRequest(BaseModel):
+    code: str = Field(max_length=MAX_CODE_CHARS)
+    stdin: str = Field(default="", max_length=MAX_STDIN_CHARS)
+    execution: RunForHint
+    # Every question asked so far (the stage 1 question first) with the student's reply.
+    turns: list[HintTurn] = Field(min_length=1, max_length=10)
+
+
+class FollowUpResponse(BaseModel):
+    kind: str  # "question": the student can reply again; "answer": the hints are done
+    text: str
+    assessment: str  # found_it | partly | wrong_idea | unsure | off_topic | unknown
+    cause_line: int | None
+    turn: int
+    final: bool
+    source: str  # "model" or "fallback"
 
 
 class Stage1Response(BaseModel):
@@ -164,4 +188,31 @@ async def stage1_hint(req: Stage1Request) -> Stage1Response:
         error_line=hint.error_line,
         cause_line=hint.cause_line,
         source=hint.source or "fallback",
+    )
+
+
+@app.post("/api/hints/followup", response_model=FollowUpResponse)
+async def followup_hint(req: FollowUpRequest) -> FollowUpResponse:
+    """Stage 2: respond to the student's reply with a new question or an answer."""
+    run = RunResult(
+        code=req.code,
+        stdin=req.stdin,
+        stdout=req.execution.stdout,
+        stderr=req.execution.stderr,
+        returncode=req.execution.exit_code,
+        timed_out=req.execution.timed_out,
+    )
+    turns = [(t.question, t.reply.strip()) for t in req.turns]
+    result = await run_in_threadpool(followup_for_run, run, turns)
+    if result is None:
+        raise HTTPException(422, "This run has no error to give a hint about.")
+    log.info("stage2 %s", result.to_dict())
+    return FollowUpResponse(
+        kind=result.kind,
+        text=result.text,
+        assessment=result.assessment,
+        cause_line=result.cause_line,
+        turn=result.turn,
+        final=result.final,
+        source=result.source,
     )

@@ -1,5 +1,6 @@
-// Student View with stage 1 hints: run the code, ask for a hint, and get one
-// leading question about the error. There is no chat.
+// Student View with progressive hints: run the code, ask for a hint, get one
+// leading question about the error (stage 1), then answer it to get a
+// follow-up question or a short answer (stage 2).
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, screen, within } from "@testing-library/react";
@@ -10,12 +11,21 @@ import {
   mockEmptySessionHistory,
   renderStudentApp,
 } from "./studentLogin";
-import { executeCode, getStage1Hint } from "../../src/frontend/src/api";
-import type { ExecutionResponse, Stage1Hint } from "../../src/frontend/src/types";
+import {
+  executeCode,
+  getFollowUpHint,
+  getStage1Hint,
+} from "../../src/frontend/src/api";
+import type {
+  ExecutionResponse,
+  FollowUpHint,
+  Stage1Hint,
+} from "../../src/frontend/src/types";
 
 vi.mock("../../src/frontend/src/api", () => ({
   executeCode: vi.fn(),
   getStage1Hint: vi.fn(),
+  getFollowUpHint: vi.fn(),
   getCohortAnalytics: vi.fn(),
   deleteStudentData: vi.fn(),
   listStudentSessions: vi.fn(),
@@ -44,6 +54,7 @@ vi.mock("@monaco-editor/react", () => ({
 
 const mockExecuteCode = vi.mocked(executeCode);
 const mockGetStage1Hint = vi.mocked(getStage1Hint);
+const mockGetFollowUpHint = vi.mocked(getFollowUpHint);
 
 const CODE = "word = input()\nif word.isvowel():\n    print(1)\n";
 
@@ -94,7 +105,7 @@ describe("stage 1 hint", () => {
     sessionStorage.clear();
   });
 
-  it("shows one leading question for the run's error, with no chat box", async () => {
+  it("shows one leading question for the run's error", async () => {
     mockExecuteCode.mockResolvedValue(crash);
     mockGetStage1Hint.mockResolvedValue(hint);
     const user = userEvent.setup();
@@ -115,8 +126,75 @@ describe("stage 1 hint", () => {
     expect(mockGetStage1Hint).toHaveBeenCalledWith(CODE, "a", crash);
     expect(screen.getByRole("button", { name: "Look at line 2" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Give me a hint/ })).toBeNull();
-    expect(screen.queryByPlaceholderText(/Reply/)).toBeNull();
-    expect(screen.queryByRole("button", { name: /Send/ })).toBeNull();
+    // The student can answer it for a follow-up, but nothing is sent until they do.
+    expect(screen.getByPlaceholderText(/Reply to the question/)).toBeTruthy();
+    expect(mockGetFollowUpHint).not.toHaveBeenCalled();
+  });
+
+  it("branches on the student's reply: a follow-up question, then an answer", async () => {
+    const followUp: FollowUpHint = {
+      kind: "question",
+      text: "You're on the right line. Which part comes after the dot on line 2, and is it in the list of string methods?",
+      assessment: "partly",
+      cause_line: 2,
+      turn: 1,
+      final: false,
+      source: "model",
+    };
+    const answer: FollowUpHint = {
+      kind: "answer",
+      text: "Yes, that's it. Strings have no isvowel method, so Python stops on line 2. Change line 2 and run it again.",
+      assessment: "found_it",
+      cause_line: 2,
+      turn: 2,
+      final: true,
+      source: "model",
+    };
+    mockExecuteCode.mockResolvedValue(crash);
+    mockGetStage1Hint.mockResolvedValue(hint);
+    mockGetFollowUpHint.mockResolvedValueOnce(followUp).mockResolvedValueOnce(answer);
+    const user = userEvent.setup();
+    renderStudentApp();
+    await logInAsStudent(user);
+    await runCode(user);
+    await user.click(await screen.findByRole("button", { name: /Give me a hint/ }));
+    await screen.findByText(hint.question);
+
+    const send = screen.getByRole("button", { name: /Send answer/ });
+    expect((send as HTMLButtonElement).disabled).toBe(true);
+    await user.type(screen.getByPlaceholderText(/Reply to the question/), "line 2 looks odd");
+    await user.click(send);
+
+    expect(await screen.findByText(followUp.text)).toBeTruthy();
+    expect(screen.getByText("line 2 looks odd")).toBeTruthy();
+    expect(mockGetFollowUpHint).toHaveBeenLastCalledWith(CODE, "a", crash, [
+      { question: hint.question, reply: "line 2 looks odd" },
+    ]);
+
+    // Enter sends the next reply, with the whole conversation so far.
+    await user.type(screen.getByPlaceholderText(/Reply to the question/), "isvowel isnt a string method{Enter}");
+    expect(await screen.findByText(answer.text)).toBeTruthy();
+    expect(mockGetFollowUpHint).toHaveBeenLastCalledWith(CODE, "a", crash, [
+      { question: hint.question, reply: "line 2 looks odd" },
+      { question: followUp.text, reply: "isvowel isnt a string method" },
+    ]);
+    expect(screen.getByText(/HINT 3: WHAT'S GOING ON/)).toBeTruthy();
+    // An answer ends the hints for this run.
+    expect(screen.queryByPlaceholderText(/Reply to the question/)).toBeNull();
+  });
+
+  it("keeps the student's reply when the follow-up request fails", async () => {
+    mockExecuteCode.mockResolvedValue(crash);
+    mockGetStage1Hint.mockResolvedValue(hint);
+    mockGetFollowUpHint.mockRejectedValue(new Error("Network Error"));
+    const user = userEvent.setup();
+    renderStudentApp();
+    await logInAsStudent(user);
+    await runCode(user);
+    await user.click(await screen.findByRole("button", { name: /Give me a hint/ }));
+    await user.type(await screen.findByPlaceholderText(/Reply to the question/), "no idea{Enter}");
+    expect(await screen.findByText("Network Error")).toBeTruthy();
+    expect((screen.getByPlaceholderText(/Reply to the question/) as HTMLTextAreaElement).value).toBe("no idea");
   });
 
   it("explains the error in plain English instead of Python's message", async () => {

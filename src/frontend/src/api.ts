@@ -7,6 +7,8 @@ import type {
   AnalyticsDateRange,
   ChatMessageRecord,
   Stage1Hint,
+  FollowUpHint,
+  HintTurn,
   ExecutionResponse,
   InsightsResponse,
   StudentSessionDetail,
@@ -62,6 +64,33 @@ export async function getStage1Hint(
       },
     },
     // The model call can take several seconds.
+    { timeout: 120000 },
+  );
+  return response.data;
+}
+
+// Stage 2: sends every question asked so far with the student's replies (the
+// stage 1 question first) and gets back either a new leading question or a
+// short answer, depending on how close the latest reply is.
+export async function getFollowUpHint(
+  code: string,
+  stdin: string,
+  execution: ExecutionResponse,
+  turns: HintTurn[],
+): Promise<FollowUpHint> {
+  const response = await axios.post<FollowUpHint>(
+    `${API_URL}/api/hints/followup`,
+    {
+      code,
+      stdin,
+      execution: {
+        stdout: execution.stdout,
+        stderr: execution.stderr,
+        exit_code: execution.exit_code,
+        timed_out: execution.timed_out,
+      },
+      turns,
+    },
     { timeout: 120000 },
   );
   return response.data;

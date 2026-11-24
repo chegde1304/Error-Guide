@@ -1,4 +1,4 @@
-# Error Guide: stage 1 leading-question hints
+# Error Guide: progressive leading-question hints
 
 A debugger for first-year Python students. A student runs their code; if it
 crashes or never finishes, **Give me a hint** shows one leading question that
@@ -72,7 +72,9 @@ cd src/frontend && npm ci && npm run dev
 
 - The right-hand panel is now **Hints**: the error summary, a **Give me a
   hint** button (for crashes and timeouts), and a card with the stage 1
-  question and a **Look at line N** button. The chat box, replies, "Show me
+  question and a **Look at line N** button. Under it the student can answer
+  the question in their own words and get a follow-up question or a short
+  answer (stage 2, `src/hints/FollowUpHints.tsx`). The old chat box, "Show me
   the answer" and the explanation panel are gone.
 - The error box (**What happened**) explains the error in plain English
   instead of showing Python's message, e.g. "round() was not given a number:

@@ -1,0 +1,183 @@
+"""Stage 2: respond to the student's reply to a hint question.
+
+The student answers the stage 1 question in their own words. The model reads
+the reply, decides how close the student is (found_it / partly / wrong_idea /
+unsure / off_topic) and branches:
+
+* found_it            -> a short answer confirming the cause and explaining it
+* partly              -> a narrower question about the missing part
+* wrong_idea          -> a question from a different angle that tests their idea
+* unsure / off_topic  -> a smaller, more concrete question
+
+The student can reply to each follow-up question. After MAX_FOLLOWUP_QUESTIONS
+follow-up questions the tool gives an answer whatever the reply was, so a
+student is never left going round in circles.
+
+Every response goes through the same kind of deterministic checks as stage 1
+(no fix, no giveaway names, anchored to the code); one retry with the
+checker's feedback, then a rule-based response.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+from dataclasses import asdict, dataclass, field
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field
+
+from .analysis import ErrorReport, analyse
+from .explain import explain
+from .fallback import followup_fallback
+from .guardrails import _IDENT_RE, check_answer, check_question, repeats_earlier_question
+from .prompts import (
+    FOLLOWUP_PROMPT_VERSION,
+    FOLLOWUP_SYSTEM_PROMPT,
+    MAX_FOLLOWUP_QUESTIONS,
+    build_followup_message,
+)
+from .providers import HintModel, default_hint_model
+from .runner import RunResult
+
+log = logging.getLogger(__name__)
+
+MAX_ATTEMPTS = 2
+Assessment = Literal["found_it", "partly", "wrong_idea", "unsure", "off_topic"]
+
+
+class FollowUpDraft(BaseModel):
+    """What the model returns. Only `text` is shown to the student."""
+
+    assessment: Assessment = Field(description="How close the student's latest reply is to the real cause.")
+    assessment_reason: str = Field(description="One sentence for teachers. Never shown to the student.")
+    root_cause: str = Field(description="One sentence for teachers. Never shown to the student.")
+    cause_line: int = Field(description="Line number the student should look at.")
+    giveaways: list[str] = Field(description="Words or identifiers that would give away the fix.")
+    response_type: Literal["question", "answer"] = Field(description="Whether text is a question or an answer.")
+    text: str = Field(description="What the student sees.")
+
+
+@dataclass
+class FollowUp:
+    kind: str                    # "question" | "answer"
+    text: str
+    assessment: str              # see Assessment; "unknown" for rule-based responses
+    cause_line: int | None
+    source: str                  # "model" | "fallback"
+    turn: int                    # 1 = first follow-up
+    final: bool                  # True when no more replies are expected
+    internal: dict[str, Any] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+def followup_for_run(
+    run: RunResult, turns: list[tuple[str, str]], model: HintModel | None = None
+) -> FollowUp | None:
+    """`turns`: every (question, reply) so far, oldest first; the last reply is the one
+    to respond to. Returns None when the run had no error."""
+    report = analyse(run)
+    if not report.has_error:
+        return None
+    return followup_for_report(run.code, report, turns, model=model)
+
+
+def followup_for_report(
+    code: str, report: ErrorReport, turns: list[tuple[str, str]], model: HintModel | None = None
+) -> FollowUp:
+    turn = len(turns)  # the stage 1 question is turns[0], so this is the follow-up number
+    final = turn >= MAX_FOLLOWUP_QUESTIONS
+    replies = [r for _, r in turns]
+    earlier_questions = [q for q, _ in turns]
+    # Words the student wrote themselves (their failing line and their replies) may be quoted back.
+    student_words = set(_IDENT_RE.findall(report.line_text or "")) | {
+        w for r in replies for w in _IDENT_RE.findall(r)
+    }
+    if model is None:
+        model = default_hint_model()
+    internal: dict[str, Any] = {
+        "prompt_version": FOLLOWUP_PROMPT_VERSION,
+        "model": model.name if model else None,
+        "turns": [{"question": q, "reply": r} for q, r in turns],
+    }
+    if model is None:
+        internal["fallback_reason"] = "no API key configured for the chosen provider"
+        return _fallback(report, turns, turn, final, student_words, internal)
+
+    feedback: str | None = None
+    rejected: list[dict[str, Any]] = []
+    for attempt in range(1, MAX_ATTEMPTS + 1):
+        try:
+            draft = model.structured(
+                FOLLOWUP_SYSTEM_PROMPT,
+                build_followup_message(code, report, turns, final, feedback),
+                FollowUpDraft,
+            )
+        except Exception as exc:  # network, auth, refusal, schema: never leave the student with nothing
+            log.warning("stage 2 model call failed: %s", exc)
+            internal["fallback_reason"] = f"model call failed: {type(exc).__name__}: {exc}"
+            break
+        problems = _check(draft, report, code, final, student_words, earlier_questions)
+        if not problems:
+            log.info("stage 2 %s (%s) from %s on attempt %d", draft.response_type, draft.assessment,
+                     model.name, attempt)
+            internal.update(assessment_reason=draft.assessment_reason, root_cause=draft.root_cause,
+                            giveaways=sorted(set(draft.giveaways)), attempts=attempt, rejected=rejected)
+            is_answer = draft.response_type == "answer"
+            return FollowUp(kind=draft.response_type, text=draft.text.strip(), assessment=draft.assessment,
+                            cause_line=draft.cause_line, source="model", turn=turn,
+                            final=is_answer, internal=internal)
+        log.warning("stage 2 attempt %d rejected: %r -> %s", attempt, draft.text, "; ".join(problems))
+        rejected.append({"text": draft.text, "assessment": draft.assessment, "problems": problems})
+        feedback = "\n".join(f"- {p}" for p in problems)
+    else:
+        internal["fallback_reason"] = "model responses failed the guardrails"
+    internal["rejected"] = rejected
+    return _fallback(report, turns, turn, final, student_words, internal)
+
+
+def _check(draft: FollowUpDraft, report: ErrorReport, code: str, final: bool,
+           student_words: set[str], earlier_questions: list[str]) -> list[str]:
+    giveaways = set(report.giveaways) | {g for g in draft.giveaways if g}
+    problems: list[str] = []
+    should_answer = final or draft.assessment == "found_it"
+    if should_answer and draft.response_type != "answer":
+        problems.append("Write an answer here (the student found the cause, or this is the last follow-up).")
+    if not should_answer and draft.response_type != "question":
+        problems.append(f"For the assessment '{draft.assessment}', write a question, not an answer.")
+    if draft.response_type == "answer":
+        # On the last follow-up the answer may name things; it still must not write the fix as code.
+        problems += check_answer(draft.text, giveaways=set() if final else giveaways, code=code,
+                                 allowed_words=student_words)
+    else:
+        problems += check_question(draft.text, giveaways=giveaways, code=code,
+                                   student_line_text=" ".join(sorted(student_words)))
+        if repeats_earlier_question(draft.text, earlier_questions):
+            problems.append("It repeats an earlier question; ask something more specific.")
+    return problems
+
+
+def _fallback(report: ErrorReport, turns: list[tuple[str, str]], turn: int, final: bool,
+              student_words: set[str], internal: dict[str, Any]) -> FollowUp:
+    """No model, or its responses failed the checks. Without a model the reply can't be
+    understood reliably, so: if the reply names a giveaway or the cause line's own words
+    plus a hint of the problem, treat it as found; otherwise step down to a more concrete
+    question, and on the last turn explain the error plainly."""
+    log.warning("stage 2 used the rule-based response: %s", internal.get("fallback_reason"))
+    reply = turns[-1][1] if turns else ""
+    line = report.line
+    found = any(
+        re.search(rf"(?<![A-Za-z0-9_]){re.escape(g)}(?![A-Za-z0-9_])", reply) for g in report.giveaways
+    )
+    if found or final:
+        friendly = explain(report)
+        lead = "Yes, that's it. " if found else ""
+        where = f" Look again at line {line}, make your change, and run the program again." if line else \
+            " Make your change and run the program again."
+        text = f"{lead}{friendly.message if friendly else ''}{where}".strip()
+        return FollowUp(kind="answer", text=text, assessment="found_it" if found else "unknown",
+                        cause_line=line, source="fallback", turn=turn, final=True, internal=internal)
+    return FollowUp(kind="question", text=followup_fallback(report, turn), assessment="unknown",
+                    cause_line=line, source="fallback", turn=turn, final=False, internal=internal)

@@ -15,7 +15,7 @@ guardrails, retry and rule-based fallback in hints.py work the same for both.
 from __future__ import annotations
 
 import os
-from typing import Any, Protocol
+from typing import Any, Protocol, TypeVar
 
 from pydantic import BaseModel, Field
 
@@ -37,10 +37,15 @@ class HintDraft(BaseModel):
     question: str = Field(description="The single stage 1 leading question shown to the student.")
 
 
+T = TypeVar("T", bound=BaseModel)
+
+
 class HintModel(Protocol):
     name: str  # e.g. "claude:claude-opus-5-5", recorded with each hint
 
     def draft(self, code: str, report: ErrorReport, feedback: str | None) -> HintDraft: ...
+
+    def structured(self, system: str, user: str, schema: type[T]) -> T: ...
 
 
 class ClaudeHintModel:
@@ -51,6 +56,10 @@ class ClaudeHintModel:
         self.name = f"claude:{model}"
 
     def draft(self, code: str, report: ErrorReport, feedback: str | None) -> HintDraft:
+        return self.structured(SYSTEM_PROMPT, build_user_message(code, report, feedback), HintDraft)
+
+    def structured(self, system: str, user: str, schema: type[T]) -> T:
+        """One request whose answer must fit `schema` (a pydantic model)."""
         # Server-side refusal fallback exists for Opus/Sonnet/Fable, not for Haiku.
         fallback = {} if "haiku" in self.model else {
             "betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default"}
@@ -60,9 +69,9 @@ class ClaudeHintModel:
             **fallback,
             thinking={"type": "adaptive"},
             output_config={"effort": self.effort},
-            system=[{"type": "text", "text": SYSTEM_PROMPT, "cache_control": {"type": "ephemeral"}}],
-            messages=[{"role": "user", "content": build_user_message(code, report, feedback)}],
-            output_format=HintDraft,
+            system=[{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
+            messages=[{"role": "user", "content": user}],
+            output_format=schema,
         )
         if response.stop_reason == "refusal":
             raise RuntimeError("model declined the request")
@@ -80,22 +89,25 @@ class GeminiHintModel:
         self.name = f"gemini:{model}"
 
     def draft(self, code: str, report: ErrorReport, feedback: str | None) -> HintDraft:
+        return self.structured(SYSTEM_PROMPT, build_user_message(code, report, feedback), HintDraft)
+
+    def structured(self, system: str, user: str, schema: type[T]) -> T:
         from google.genai import types
 
         response = self.client.models.generate_content(
             model=self.model,
-            contents=build_user_message(code, report, feedback),
+            contents=user,
             config=types.GenerateContentConfig(
-                system_instruction=SYSTEM_PROMPT,
+                system_instruction=system,
                 response_mime_type="application/json",
-                response_schema=HintDraft,
+                response_schema=schema,
             ),
         )
-        draft = response.parsed
-        if isinstance(draft, HintDraft):
-            return draft
+        parsed = response.parsed
+        if isinstance(parsed, schema):
+            return parsed
         if response.text:  # some SDK versions leave parsing to the caller
-            return HintDraft.model_validate_json(response.text)
+            return schema.model_validate_json(response.text)
         raise RuntimeError("model returned no structured output (possibly blocked by a safety filter)")
 
 

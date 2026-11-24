@@ -1,9 +1,10 @@
-# Intelligent Debugger: Stage 1 (leading question)
+# Intelligent Debugger: progressive hints
 
-A debugger for first-year Python students. There is no chat. When a student's
-program crashes, the tool shows **one leading question** that points at the
-cause without giving the answer. Later stages (more direct hints) will build
-on this; only stage 1 exists so far.
+A debugger for first-year Python students. When a student's program crashes,
+the tool shows **one leading question** that points at the cause without
+giving the answer (stage 1). The student can answer it in their own words,
+and the tool branches on that reply (stage 2): a narrower or different
+question if they're not there yet, or a short answer once they've found it.
 
 > `word.isvowel()` → AttributeError
 > **"On line 3 you call isvowel() on a string. Is isvowel actually one of the methods Python strings have?"**
@@ -54,6 +55,33 @@ student code ─► runner.py ─► analysis.py ─► hints.py ─────
 
 The prompt is in `debugger/prompts.py` (`PROMPT_VERSION = "stage1-v1"`).
 
+## Stage 2: branching on the student's reply
+
+`debugger/followup.py`. The student's reply, the questions so far and the same
+verified facts go to the model, which first assesses the latest reply and then
+branches:
+
+| Assessment | Example reply (to the isvowel question) | Response |
+| --- | --- | --- |
+| `found_it` | "isvowel isn't a real string method" | **Answer**: confirms, explains why it causes the error, names the line, no corrected code |
+| `partly` | "something on line 2 is wrong" | **Question** that narrows in on the missing part |
+| `wrong_idea` | "the word variable is empty" | **Question** from a different angle that tests their idea against the evidence |
+| `unsure` / `off_topic` | "idk", "just tell me" | **Question** that is a smaller, more concrete step (one word, one value to print) |
+
+The student can reply to each follow-up question. After 3 follow-up questions
+(`MAX_FOLLOWUP_QUESTIONS`) the tool answers whatever the reply, so nobody goes
+round in circles; that last answer may name the fix, but still not as code.
+
+Guardrails (`guardrails.py`): questions get the stage 1 checks plus "not a
+repeat of an earlier question"; answers get `check_answer` (no Markdown, no
+"change X to", at most 60 words, anchored to the code). Giveaway names are
+blocked unless the student wrote that exact word themselves, so "it should be
+True" unlocks True but "true is a boolean" does not. The code also checks the
+branch matches the assessment (found_it must be an answer, the others
+questions). One retry with the checker's reasons, then a rule-based response
+(`followup_fallback` in `fallback.py`): a more concrete question per error
+type, or an answer when the reply names the fix or it is the last turn.
+
 ## Run it
 
 The full stack (this API, the Error Guide frontend and the Piston sandbox) is
@@ -74,6 +102,7 @@ Routes (`app/main.py`):
 | `GET /health` | `{"status": "ok"}` |
 | `POST /api/execute` | `{code, stdin?, language?}` → runs it in Piston, returns stdout, stderr and the parsed error: Python's message (suggestions removed) plus `friendly_title` / `friendly_message` in plain English |
 | `POST /api/hints/stage1` | `{code, stdin, execution}` (the run the student already has) → `{question, error_type, error_line, cause_line, source}` |
+| `POST /api/hints/followup` | `{code, stdin, execution, turns: [{question, reply}, ...]}` (stage 1 question first, last reply is the new one) → `{kind: "question" \| "answer", text, assessment, cause_line, turn, final, source}` |
 
 ## Tests and eval
 

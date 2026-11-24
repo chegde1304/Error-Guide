@@ -35,6 +35,30 @@ export interface Stage1Hint {
   source: "model" | "fallback";
 }
 
+// Stage 2: one question the student was asked and what they replied.
+export interface HintTurn {
+  question: string;
+  reply: string;
+}
+
+// Stage 2: the tool's response to the student's latest reply. A "question"
+// can be replied to again; an "answer" ends the hints for this run.
+export interface FollowUpHint {
+  kind: "question" | "answer";
+  text: string;
+  assessment:
+    | "found_it"
+    | "partly"
+    | "wrong_idea"
+    | "unsure"
+    | "off_topic"
+    | "unknown";
+  cause_line: number | null;
+  turn: number;
+  final: boolean;
+  source: "model" | "fallback";
+}
+
 // One message in the Student View chat.
 export type ChatMessage = {
   role: "student" | "assistant" | "event"; // 'event' marks a resubmission within the chat

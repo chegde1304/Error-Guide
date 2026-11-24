@@ -30,6 +30,7 @@ import {
 import { hasSeenTour } from "./tour/tourStatus";
 import type { Driver } from "driver.js";
 import { executeCode, getStage1Hint, saveSessionState } from "./api";
+import FollowUpHints from "./hints/FollowUpHints";
 import axios from "axios";
 import { type Theme, getInitialTheme, themeStorageKey } from "./theme";
 
@@ -1029,6 +1030,21 @@ function App() {
                                 </p>
                               </div>
                             </div>
+                          )}
+
+                          {/* Stage 2: the student can answer the question and get a
+                              follow-up question or a short answer. Not in the tour demo,
+                              whose hint is made up. */}
+                          {hint && result && !isTourDemo && (
+                            <FollowUpHints
+                              key={`${ranCode}\n${hint.question}`}
+                              code={ranCode}
+                              stdin={ranStdin}
+                              execution={result}
+                              firstQuestion={hint.question}
+                              onLookAtLine={focusErrorLine}
+                              errorMessage={requestErrorMessage}
+                            />
                           )}
 
                           {isHintLoading && (

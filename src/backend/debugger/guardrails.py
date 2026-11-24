@@ -87,3 +87,68 @@ def _is_anchored(question: str, code: str) -> bool:
     q_idents = set(_IDENT_RE.findall(question))
     common_words = {"the", "and", "for", "you", "your", "are", "this", "that", "what", "does", "not", "with", "print"}
     return bool((code_idents & q_idents) - common_words)
+
+
+MAX_ANSWER_WORDS = 65
+
+# An answer may confirm and explain, but must still leave the change to the student.
+_ANSWER_BANNED = [
+    r"\bdid you mean\b",
+    r"\bchange (?:it|this|that|the|\w+) to\b",
+    r"\breplace (?:it|this|that|the|\w+) with\b",
+    r"\bthe (?:correct|right|fixed) (?:code|line|version) (?:is|would be)\b",
+]
+
+
+def check_answer(
+    answer: str,
+    *,
+    giveaways: set[str],
+    code: str,
+    allowed_words: set[str] = frozenset(),
+) -> list[str]:
+    """Checks for a stage 2 answer. `allowed_words` are words the student already wrote
+    (their code's failing line and their replies), which may be quoted back."""
+    problems: list[str] = []
+    a = answer.strip()
+    if not a:
+        return ["The answer is empty."]
+    words = len(a.split())
+    if words > MAX_ANSWER_WORDS:
+        problems.append(f"It is {words} words long; keep it to {MAX_ANSWER_WORDS - 5} words or fewer.")
+    if "`" in a or re.search(r"(\*\*|__|^#)", a):
+        problems.append("It contains Markdown or backticks; write plain text.")
+    if "\n" in a:
+        problems.append("It must be a single paragraph.")
+    lowered = a.lower()
+    for pattern in _ANSWER_BANNED:
+        if re.search(pattern, lowered):
+            problems.append(
+                f"It tells the student what to write (matched '{pattern.strip(chr(92) + 'b')}'); "
+                "explain the cause and leave the change to them."
+            )
+    problems += _giveaway_problems(a, giveaways, allowed_words)
+    if not _is_anchored(a, code):
+        problems.append("Mention the line number or quote an identifier from the student's program.")
+    return problems
+
+
+def _giveaway_problems(text: str, giveaways: set[str], allowed_words: set[str]) -> list[str]:
+    problems = []
+    for term in sorted(giveaways):
+        term = term.strip()
+        if len(term) < 3:
+            continue
+        for match in re.finditer(rf"(?<![A-Za-z0-9_]){re.escape(term)}(?![A-Za-z0-9_])", text, flags=re.IGNORECASE):
+            if match.group(0) not in allowed_words:
+                problems.append(f"It mentions '{term}', which gives the answer away.")
+                break
+    return problems
+
+
+def repeats_earlier_question(question: str, earlier: list[str], threshold: float = 0.85) -> bool:
+    """True when the question is (nearly) the same as one already asked."""
+    from difflib import SequenceMatcher
+
+    q = question.strip().lower()
+    return any(SequenceMatcher(None, q, e.strip().lower()).ratio() >= threshold for e in earlier)

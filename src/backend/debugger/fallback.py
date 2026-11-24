@@ -102,3 +102,70 @@ def _first_loop_line(report: ErrorReport) -> int | None:
         if re.match(r"\s*(while|for)\b", text):
             return i
     return None
+
+
+def followup_fallback(report: ErrorReport, turn: int) -> str:
+    """A more concrete question for stage 2, used when the model is unavailable or its
+    responses fail the checks. `turn` is the follow-up number (1, 2, ...): later turns
+    point at something smaller and more specific."""
+    line = f"line {report.line}" if report.line else "the line Python stopped at"
+    msg = report.message or ""
+    et = report.error_type
+    text = (report.line_text or "").strip()
+
+    if report.kind == "timeout":
+        loop = _first_loop_line(report)
+        where = f"line {loop}" if loop else "your loop"
+        if turn == 1:
+            return (f"Add a print of the loop variable as the first line inside the loop at {where}. "
+                    "When you run it, does that value ever change?")
+        return f"Which line inside the loop at {where} is supposed to move the loop variable towards the stopping condition?"
+    if et == "NameError":
+        m = _NAME_RE.match(msg)
+        if m:
+            n = m.group("name")
+            if _IMPORT_HINT_RE.search(msg):
+                return f"Before {line}, which lines of your program bring in modules, and is {n} one of them?"
+            if turn == 1:
+                return (f"Python only knows names that were created before {line} runs. Which line "
+                        f"creates something called exactly {n}, letter for letter, including capitals?")
+            return f"Look at every name on {line}: which of them is not created anywhere above it in your program?"
+    if et == "AttributeError":
+        m = _ATTR_RE.match(msg)
+        if m and m.group("type") != "NoneType":
+            kind = _FRIENDLY_TYPE.get(m.group("type"), f"a {m.group('type')} value")
+            return (f"Try running print(dir({m.group('type')})) on its own. Does {m.group('attr')} appear "
+                    f"in that list of things {kind} can do?")
+        if m:
+            return (f"On {line}, add a print of the value just before .{m.group('attr')}. What does it "
+                    "print, and which earlier line gave it that value?")
+        m = _MOD_ATTR_RE.match(msg)
+        if m:
+            return (f"Try running print(dir({m.group('mod')})) after the import. Is {m.group('attr')} in "
+                    "that list, spelled exactly the same?")
+    if et == "ModuleNotFoundError":
+        m = _NO_MODULE_RE.match(msg)
+        if m:
+            return (f"Which modules does your course use, and does {m.group('mod')} on {line} match one of "
+                    "them letter for letter?")
+    if et == "TypeError" and text:
+        return (f"Add a line just before {line} that prints type() of each value used on that line. "
+                "Which type is not the one you expected?")
+    if et == "ValueError":
+        return f"Just before {line}, print the value being converted with repr(). What exactly is inside the quotes?"
+    if et == "IndexError":
+        return (f"Just before {line}, print len() of the sequence and the position you ask for. Is the "
+                "position smaller than the length?")
+    if et == "KeyError":
+        return f"Just before {line}, print the dictionary's keys(). Is the key you ask for in that list, spelled exactly the same?"
+    if et == "ZeroDivisionError":
+        return f"Just before {line}, print the number you divide by. Which earlier line gave it that value?"
+    if et in ("SyntaxError", "IndentationError", "TabError"):
+        if turn == 1:
+            return (f"Read {line} one symbol at a time, and the line just above it. Is every bracket and "
+                    "quote that opens also closed, and does it end the way that kind of line should?")
+        return f"Compare {line} with a line in your course notes that does the same kind of thing. What is different?"
+    if et == "UnboundLocalError":
+        return f"Inside the function containing {line}, which line assigns to the variable, and does it come before or after {line}?"
+    return (f"Just before {line}, add a print for each variable used on that line. Which printed value is "
+            "not what you expected?")
