@@ -60,6 +60,8 @@ SYNTAX = {
     "curly-quotes": ("print(\u201chi\u201d)\n", "There are curly quote marks in your code"),
     "return-outside": ("return 5\n", "return is only allowed inside a function"),
     "break-outside": ("break\n", "break is only allowed inside a loop"),
+    "def-no-brackets": ("def greet:\n    print(\"hi\")\n\ngreet()\n", "Python expected an opening bracket ("),
+    "import-nothing": ("from math import\n", "Nothing comes after import"),
 }
 
 
@@ -77,6 +79,19 @@ def test_syntax_error_wording_follows_pythons_suggestion(key):
 def test_different_syntax_errors_get_different_messages():
     messages = {friendly_for(code)[1].message for code, _ in SYNTAX.values()}
     assert len(messages) == len(SYNTAX)
+
+
+@pytest.mark.parametrize("tok, title", [
+    ("in", "Python expected the word in"),
+    ("]", "Python expected a closing bracket ]"),
+    ("=>", "Python expected '=>'"),
+])
+def test_any_expected_token_message_gets_its_own_wording(tok, title):
+    from debugger.analysis import ErrorReport
+    report = ErrorReport(kind="syntax", error_type="SyntaxError", message=f"expected '{tok}'", line=3)
+    f = explain(report)
+    assert f.title == title
+    assert f.message.startswith("On line 3,")
 
 
 def test_assignment_in_if_mentions_comparison():

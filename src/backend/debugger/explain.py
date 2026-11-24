@@ -90,6 +90,21 @@ class FriendlyError:
 Rule = tuple[str, re.Pattern[str], Callable[[re.Match[str], str], tuple[str, str]]]
 
 
+_TOKEN_NAMES = {
+    "(": "an opening bracket (", ")": "a closing bracket )",
+    "[": "an opening bracket [", "]": "a closing bracket ]",
+    "{": "an opening bracket {", "}": "a closing bracket }",
+    ":": "a colon (:)", ",": "a comma (,)", "=": "an equals sign (=)", ".": "a dot (.)",
+}
+
+
+def _token_name(tok: str) -> str:
+    """'(' -> 'an opening bracket (', 'in' -> 'the word in'."""
+    if tok in _TOKEN_NAMES:
+        return _TOKEN_NAMES[tok]
+    return f"the word {tok}" if tok.isidentifier() else f"'{tok}'"
+
+
 def _r(error_type: str, pattern: str):
     def wrap(fn: Callable[[re.Match[str], str], tuple[str, str]]) -> Rule:
         return (error_type, re.compile(pattern), fn)
@@ -344,6 +359,19 @@ RULES: list[Rule] = [
         "Python expected a colon (:)",
         f"{at} Python expected a colon (:), which has to end lines like if, else, for, while and "
         "def, and didn't find one where it should be.",
+    )),
+    _r("SyntaxError", r"^expected '\('")(lambda m, at: (
+        "Python expected an opening bracket (",
+        f"{at} Python was expecting an opening round bracket ( at this point and didn't find one, "
+        "for example straight after a function's name on a def line.",
+    )),
+    _r("SyntaxError", r"^[Ee]xpected one or more names after '(?P<kw>\w+)'")(lambda m, at: (
+        f"Nothing comes after {m['kw']}",
+        f"{at} Python expected at least one name after {m['kw']}, but the line ends there.",
+    )),
+    _r("SyntaxError", r"^expected '(?P<tok>[^']+)'")(lambda m, at: (
+        f"Python expected {_token_name(m['tok'])}",
+        f"{at} Python was expecting {_token_name(m['tok'])} at this point and didn't find one.",
     )),
     _r("SyntaxError", r"^'(?P<b>[(\[{])' was never closed")(lambda m, at: (
         f"A bracket {m['b']} is opened but never closed",
