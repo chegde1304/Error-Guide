@@ -1,0 +1,76 @@
+# Local stack: Web Application (frontend) -> API (backend) -> Piston sandbox.
+# The backend runs student code in Piston and asks Claude or Gemini for the stage 1 hint.
+# Values come from deployment/.env (copy .env.example).
+
+services:
+  backend:
+    build:
+      context: ../backend
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+    volumes:
+      - ../backend:/app
+    ports:
+      - "8000:8000"
+    environment:
+      DEBUGGER_PROVIDER: ${DEBUGGER_PROVIDER:-claude}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
+      GEMINI_API_KEY: ${GEMINI_API_KEY}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash}
+      DEBUGGER_MODEL: ${DEBUGGER_MODEL:-claude-opus-5-5}
+      DEBUGGER_EFFORT: ${DEBUGGER_EFFORT:-medium}
+      PISTON_URL: http://piston:2000
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:5173}
+    depends_on:
+      piston-setup:
+        condition: service_completed_successfully
+
+  frontend:
+    build:
+      context: ../frontend
+    command: npm run dev -- --host
+    volumes:
+      - ../frontend:/app
+      - /app/node_modules
+    environment:
+      VITE_SUPABASE_URL: ${VITE_SUPABASE_URL}
+      VITE_SUPABASE_ANON_KEY: ${VITE_SUPABASE_ANON_KEY}
+      VITE_API_PROXY_TARGET: http://backend:8000
+      VITE_USE_POLLING: "true"
+    ports:
+      - "5173:5173"
+    depends_on:
+      - backend
+
+  piston:
+    image: ghcr.io/engineer-man/piston
+    container_name: piston_api
+    privileged: true
+    restart: unless-stopped
+    ports:
+      - "2000:2000"
+    volumes:
+      - piston-packages:/piston/packages
+    tmpfs:
+      - /tmp:exec
+    environment:
+      PISTON_LIMIT_OVERRIDES: '{"python":{"run_timeout":20000}}'
+
+  # One-shot job: installs the Python runtime and the modules listed in
+  # piston/requirements.txt into the piston-packages volume, then smoke checks
+  # them through the Piston API. The backend waits for it to succeed, so the
+  # stack cannot come up with an incomplete sandbox runtime. Reuses the Piston
+  # image so pip runs against the same OS the runtime was built for.
+  piston-setup:
+    image: ghcr.io/engineer-man/piston
+    entrypoint: ["python3", "/setup/setup_runtime.py"]
+    restart: "no"
+    environment:
+      PISTON_URL: http://piston:2000
+    volumes:
+      - piston-packages:/piston/packages
+      - ./piston:/setup:ro
+    depends_on:
+      - piston
+
+volumes:
+  piston-packages:

@@ -1,2 +1,102 @@
-# Error-Guide
-An Intelligent Debugging Assistant
+# Error Guide: stage 1 leading-question hints
+
+A debugger for first-year Python students. A student runs their code; if it
+crashes or never finishes, **Give me a hint** shows one leading question that
+points at the cause without giving the fix. There is no chat.
+
+> `word.isvowel()` → AttributeError
+> **"On line 3 you use isvowel on a string. Is isvowel actually something that a string has?"**
+
+```text
+src/
+  backend/      FastAPI API + the stage 1 hint engine (Claude or Gemini). New, written from scratch
+  frontend/     React + Vite + Monaco + DaisyUI web app. The team's Error Guide frontend,
+                with the chat replaced by the hint panel
+  deployment/   docker-compose: frontend, backend, Piston sandbox. The team's deployment,
+                with the backend service switched to the new API
+tests/
+  backend/      pytest: analysis, guardrails, hint flow, API routes
+  frontend/     vitest: the hint panel in the Student View
+```
+
+More detail: [backend](src/backend/README.md), [deployment](src/deployment/README.md).
+
+## Run it with Docker
+
+```bash
+cp src/deployment/.env.example src/deployment/.env   # fill in ANTHROPIC_API_KEY and the Supabase values
+docker compose -f src/deployment/docker-compose.yml up --build
+```
+
+| Service | Address |
+| --- | --- |
+| frontend | http://localhost:5173 |
+| backend | http://localhost:8000 (`/health`, `/docs`) |
+| piston | http://localhost:2000, prepared by the one-shot `piston-setup` job |
+
+Logins still go through the team's Supabase project (`VITE_SUPABASE_URL`,
+`VITE_SUPABASE_ANON_KEY`). Without a model key the app works, but hints come
+from the rule-based fallback.
+
+### Choosing the model
+
+| | Claude (default) | Gemini (free tier) |
+| --- | --- | --- |
+| Set in `src/deployment/.env` | `DEBUGGER_PROVIDER=claude`, `ANTHROPIC_API_KEY` | `DEBUGGER_PROVIDER=gemini`, `GEMINI_API_KEY` ([get one free](https://aistudio.google.com/apikey)) |
+| Model | `DEBUGGER_MODEL`, default `claude-opus-5-5` | `GEMINI_MODEL`, default `gemini-3.5-flash` |
+| Cost | Paid per token | Free, within daily limits shown in AI Studio |
+
+Both get the same prompt, the same checks and the same rule-based fallback.
+On Gemini's free tier, Google may use the prompts (the students' code) to
+improve its products, so check that suits your course before using it with
+real students. `gemini-3.5-flash` is the newest Flash model Google's pricing
+page lists as free; `gemini-3.8-flash` is newer, but its free-tier status
+wasn't listed when this was written.
+
+## Run it without Docker
+
+```bash
+# Sandbox: Piston in Docker, or the fake Piston (runs code locally, for development only)
+cd src/backend && python -m tools.fake_piston 2000
+
+# API
+cd src/backend && pip install -r requirements.txt
+PISTON_URL=http://localhost:2000 ANTHROPIC_API_KEY=... uvicorn app.main:app --reload --port 8000
+# or with Gemini: DEBUGGER_PROVIDER=gemini GEMINI_API_KEY=... instead of ANTHROPIC_API_KEY
+
+# Web app (forwards /api to localhost:8000)
+cd src/frontend && npm ci && npm run dev
+```
+
+## What changed in the frontend
+
+- The right-hand panel is now **Hints**: the error summary, a **Give me a
+  hint** button (for crashes and timeouts), and a card with the stage 1
+  question and a **Look at line N** button. The chat box, replies, "Show me
+  the answer" and the explanation panel are gone.
+- The editor highlights the line the hint points at, which can differ from
+  the line Python stopped at (e.g. `input()` two lines above `age + 1`).
+- A collapsible **Input for your program** box feeds `input()` calls.
+- The hint is about the code that was run, even if the student edits it
+  afterwards; a new run clears the hint.
+- The intro tour describes the hint instead of the chat, and its demo shows a
+  sample hint.
+
+## Tests
+
+```bash
+python -m pytest -q tests/backend        # 71 tests, from the project root (needs src/backend/requirements.txt)
+cd src/frontend && npx vitest run        # 5 tests in tests/frontend (needs npm ci first)
+cd src/backend && python -m evals.run_eval   # live: 18 common bugs through the chosen model, needs its key
+```
+
+## Not covered by the new backend yet
+
+The new API only has the routes stage 1 needs. These parts of the frontend
+call routes it does not have, so they show their error states:
+
+- **Saved sessions**: the session history page says it could not load
+  sessions, and code is not saved between visits. Starting a new session works.
+- **Instructor dashboard**: cohort analytics and AI insights do not load.
+- **Java and JavaScript courses**: the API answers "Only Python code can be
+  run for now."

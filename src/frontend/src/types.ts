@@ -1,0 +1,123 @@
+// Types mirroring the backend's API schemas (backend/app/main.py).
+// Keep these in sync if that file changes.
+
+// Execution and hint types describe the feedback exchanged while a student
+// runs code and works through the debugging assistant.
+export interface ExecutionError {
+  error_type: string;
+  message: string;
+  line_number: number | null;
+  code_snippet: string | null;
+}
+
+export interface ExecutionResponse {
+  stdout: string;
+  stderr: string;
+  exit_code: number | null;
+  status: string | null;
+  timed_out: boolean;
+  error: ExecutionError | null;
+  error_id: number | null;
+}
+
+// The stage 1 hint from /api/hints/stage1: one leading question about the
+// error in a run. cause_line is where the mistake is, which can differ from
+// the line Python stopped at (error_line).
+export interface Stage1Hint {
+  question: string;
+  error_type: string | null;
+  error_line: number | null;
+  cause_line: number | null;
+  source: "model" | "fallback";
+}
+
+// One message in the Student View chat.
+export type ChatMessage = {
+  role: "student" | "assistant" | "event"; // 'event' marks a resubmission within the chat
+  text: string;
+  stage?: number;
+  resourceUrl?: string | null; // link from the curated list, if this message offers one
+  resourceLabel?: string | null; // the link's title
+  gated?: boolean; // true while the student still owes the check answer
+};
+
+// A chat message as saved to the student's account. body holds every
+// ChatMessage field except role.
+export interface ChatMessageRecord {
+  position: number;
+  role: ChatMessage["role"];
+  body: Omit<ChatMessage, "role">;
+}
+
+// One row of the student's session history.
+export interface StudentSessionSummary {
+  id: string;
+  course: string | null;
+  language: string | null;
+  title: string | null; // null until the student renames the session
+  latest_error_type: string | null;
+  latest_error_message: string | null;
+  has_unresolved_error: boolean;
+  last_run_passed: boolean | null; // null until the code has been run
+  last_activity: string; // ISO timestamp
+}
+
+// A saved session, with what's needed to continue it.
+export interface StudentSessionDetail {
+  id: string;
+  course: string | null;
+  language: string | null;
+  code: string | null;
+  last_execution: ExecutionResponse | null;
+  messages: ChatMessageRecord[];
+}
+
+export interface AnalyticsError {
+  label: string;
+  count: number;
+}
+
+export interface AnalyticsOutcome {
+  label: string;
+  count: number;
+  percent: number;
+  tone: string; // 'resolved', 'attempted' or anything else
+}
+
+export interface AnalyticsConcept {
+  name: string;
+  count: number;
+  percent: number;
+}
+
+export interface AnalyticsConceptDetail {
+  title: string;
+  description: string;
+  period_label: string;
+  chart_points: { label: string; count: number }[];
+  grouped_errors: AnalyticsError[];
+  outcomes: AnalyticsOutcome[];
+  topics: string[];
+  note: string;
+}
+
+// Stats for the instructor dashboard.
+export interface AnalyticsResponse {
+  analysed_sessions: number;
+  detected_errors: number;
+  concepts: AnalyticsConcept[];
+  recurring_errors: AnalyticsError[];
+  details: Record<string, AnalyticsConceptDetail>;
+}
+
+// AI summary for one error type, from /api/analytics/insights.
+export interface InsightsResponse {
+  error_type: string;
+  summary: string;
+  low_data: boolean; // true when there's too little data to be reliable
+  generated: boolean; // true when the summary came from the LLM
+}
+
+// The semester option is hardcoded and will need updating each semester.
+export type AnalyticsDateRange =
+  "today" | "last_7_days" | "last_month" | "semester_2_2026";

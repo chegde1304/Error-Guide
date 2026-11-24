@@ -1,0 +1,126 @@
+"""Stage 1 hint generation: one leading question per error."""
+
+from __future__ import annotations
+
+import logging
+import re
+from dataclasses import asdict, dataclass, field
+from typing import Any
+
+from .analysis import ErrorReport, analyse
+from .fallback import fallback_question
+from .guardrails import check_question
+from .prompts import PROMPT_VERSION
+from .providers import HintDraft, HintModel, default_hint_model
+from .runner import RunResult, run_student_code
+
+log = logging.getLogger(__name__)
+
+MAX_ATTEMPTS = 2
+
+
+@dataclass
+class Stage1Hint:
+    status: str                         # "hint" | "no_error"
+    question: str | None = None         # what the student sees
+    error_type: str | None = None
+    error_message: str | None = None
+    error_line: int | None = None
+    cause_line: int | None = None
+    source: str | None = None           # "model" | "fallback"
+    # Internal: for teachers, logs and the later hint stages. Not for the student.
+    internal: dict[str, Any] = field(default_factory=dict)
+    stdout: str = ""
+
+    def student_view(self) -> dict[str, Any]:
+        return {
+            "status": self.status,
+            "question": self.question,
+            "error_type": self.error_type,
+            # Python's own "Did you mean: 'x'?" suggestion is the answer; hold it back at stage 1.
+            "error_message": strip_suggestion(self.error_message),
+            "error_line": self.error_line,
+            "cause_line": self.cause_line,
+            "stdout": self.stdout,
+        }
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+_SUGGESTION_RE = re.compile(r"\.?\s*Did you mean:?[^?]*\?\s*$")
+
+
+def strip_suggestion(message: str | None) -> str | None:
+    if not message:
+        return message
+    return _SUGGESTION_RE.sub("", message).rstrip()
+
+
+def generate_stage1_hint(code: str, stdin: str = "", model: HintModel | None = None) -> Stage1Hint:
+    """Run the code, then write a stage 1 hint for whatever went wrong."""
+    return hint_for_run(run_student_code(code, stdin=stdin), model=model)
+
+
+def hint_for_run(run: RunResult, model: HintModel | None = None) -> Stage1Hint:
+    """Write a stage 1 hint for a run that has already happened."""
+    code = run.code
+    report = analyse(run)
+    if not report.has_error:
+        return Stage1Hint(status="no_error", stdout=run.stdout)
+    hint = hint_for_report(code, report, model=model)
+    hint.stdout = run.stdout
+    return hint
+
+
+def hint_for_report(code: str, report: ErrorReport, model: HintModel | None = None) -> Stage1Hint:
+    base = dict(
+        status="hint",
+        error_type=report.error_type,
+        error_message=report.message,
+        error_line=report.line,
+    )
+    if model is None:
+        model = default_hint_model()
+    internal: dict[str, Any] = {
+        "prompt_version": PROMPT_VERSION,
+        "model": model.name if model else None,
+        "facts": report.facts,
+    }
+    if model is None:
+        internal["fallback_reason"] = "no API key configured for the chosen provider"
+        return Stage1Hint(**base, question=fallback_question(report), cause_line=report.line,
+                          source="fallback", internal=internal)
+
+    feedback: str | None = None
+    rejected: list[dict[str, Any]] = []
+    for attempt in range(1, MAX_ATTEMPTS + 1):
+        try:
+            draft = model.draft(code, report, feedback)
+        except Exception as exc:  # network, auth, refusal, schema: never leave the student with nothing
+            log.warning("stage 1 model call failed: %s", exc)
+            internal["fallback_reason"] = f"model call failed: {type(exc).__name__}: {exc}"
+            break
+        giveaways = set(report.giveaways) | {g for g in draft.giveaways if g}
+        problems = check_question(
+            draft.question, giveaways=giveaways, code=code, student_line_text=report.line_text
+        )
+        if not problems:
+            internal.update(
+                root_cause=draft.root_cause,
+                misconception=draft.misconception,
+                concept=draft.concept,
+                giveaways=sorted(giveaways),
+                attempts=attempt,
+                rejected=rejected,
+            )
+            return Stage1Hint(**base, question=draft.question.strip(), cause_line=draft.cause_line,
+                              source="model", internal=internal)
+        rejected.append({"question": draft.question, "problems": problems})
+        feedback = "\n".join(f"- {p}" for p in problems)
+    else:
+        internal["fallback_reason"] = "model questions failed the guardrails"
+
+    internal["rejected"] = rejected
+    return Stage1Hint(**base, question=fallback_question(report), cause_line=report.line,
+                      source="fallback", internal=internal)

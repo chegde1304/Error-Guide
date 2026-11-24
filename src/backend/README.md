@@ -1,0 +1,87 @@
+# Intelligent Debugger: Stage 1 (leading question)
+
+A debugger for first-year Python students. There is no chat. When a student's
+program crashes, the tool shows **one leading question** that points at the
+cause without giving the answer. Later stages (more direct hints) will build
+on this; only stage 1 exists so far.
+
+> `word.isvowel()` → AttributeError
+> **"On line 3 you call isvowel() on a string. Is isvowel actually one of the methods Python strings have?"**
+
+## How it works
+
+```
+student code ─► runner.py ─► analysis.py ─► hints.py ──────► guardrails.py ─► student
+                (Piston or    (traceback +    one structured   reject leaks,     sees one
+                 subprocess)  verified facts) call to Claude   retry once,       question
+                                              or Gemini        else fallback.py
+```
+
+1. **runner.py** runs the code in a fresh `python -I` process in an empty temp
+   dir with a timeout and CPU/memory limits.
+2. **analysis.py** (no AI) parses the traceback (last exception in a chain,
+   last line in the student's file), and computes *verified facts* the model
+   can rely on, e.g. "isvowel is not a method of str", "total is assigned on
+   line 6, after it is used on line 3". It also collects **giveaways**: the
+   real names that would be the answer (Python's own "Did you mean" suggestion,
+   close matches from `dir(str)`, similar defined variable names).
+3. **hints.py** makes one model call through **providers.py**: Claude by
+   default (`claude-opus-5-5`, adaptive thinking, effort `medium`), or Gemini
+   with `DEBUGGER_PROVIDER=gemini` (`gemini-3.5-flash`, free tier). Both use
+   the same prompt and the same structured output. The model first states, privately, the
+   root cause, the cause line (often not the line Python stopped at), the
+   student's misconception and its own list of giveaway words, then writes the
+   question. Only the question reaches the student; the rest is kept for
+   teachers and for later stages.
+4. **guardrails.py** checks every question: exactly one question, ≤ 45 words,
+   plain text, anchored to a line or identifier from the student's code, no
+   "you should / instead / did you mean / replace", and none of the giveaway
+   words (from the analysis *and* the model). A failing question is sent back
+   once with the reasons; if it fails again, or the API is unavailable,
+   **fallback.py** gives a safe rule-based question.
+5. The student never sees Python's "Did you mean: 'islower'?" line at stage 1,
+   since that is the answer.
+
+The prompt is in `debugger/prompts.py` (`PROMPT_VERSION = "stage1-v1"`).
+
+## Run it
+
+The full stack (this API, the Error Guide frontend and the Piston sandbox) is
+described in the [top-level README](../../README.md). To run just this API:
+
+```bash
+pip install -r requirements.txt
+export ANTHROPIC_API_KEY=...          # without it, every hint comes from the rule-based fallback
+# or: export DEBUGGER_PROVIDER=gemini GEMINI_API_KEY=...   (free tier)
+export PISTON_URL=http://localhost:2000   # leave unset to run code in a local subprocess instead
+uvicorn app.main:app --reload --port 8000
+```
+
+Routes (`app/main.py`):
+
+| Route | Does |
+| --- | --- |
+| `GET /health` | `{"status": "ok"}` |
+| `POST /api/execute` | `{code, stdin?, language?}` → runs it in Piston, returns stdout, stderr and the parsed error (Python's "Did you mean" suggestion removed) |
+| `POST /api/hints/stage1` | `{code, stdin, execution}` (the run the student already has) → `{question, error_type, error_line, cause_line, source}` |
+
+## Tests and eval
+
+```bash
+python -m pytest -q ../../tests/backend   # offline: analysis, guardrails, retry/fallback flow, API routes (fake model, fake Piston)
+python -m evals.run_eval                  # live: 18 common first-year bugs through the chosen provider, needs its key
+```
+
+`evals/cases.py` holds the 18 cases (isvowel, typos, input() returning str,
+off-by-one, list.sort() returning None, missing return, `=` in an if, missing
+colon, indentation, KeyError case, empty average, UnboundLocalError,
+int("3.50"), calling a list, math.sqroot, missing base case, infinite loop),
+each with the real cause line and the words a hint must not say. The eval
+checks those automatically; read the questions too, because the checks catch
+leaks, not whether a question is genuinely helpful.
+
+## Not done yet
+
+- Stages 2+ (more direct hints) and logic errors that do not crash.
+- The local subprocess runner (used when `PISTON_URL` is unset) is not a
+  security sandbox; deployments use Piston.
