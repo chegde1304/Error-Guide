@@ -50,3 +50,21 @@ def test_students_own_spelling_is_allowed_but_the_fix_is_not():
     assert check_question(leak, giveaways={"True"}, code=code, student_line_text="done = true")
     assert check_question("On line 1, should done be TRUE?", giveaways={"True"}, code=code,
                           student_line_text="done = true")
+
+
+@pytest.mark.parametrize("code, must_mention", [
+    ("import mylib\n\nr = 3\nprint(r)\n", "import mylib"),
+    ("import maths\n", "import maths"),
+    ("from math import sqroot\n", "import sqroot from math"),
+    ("r = 3\narea = math.pi * r ** 2\n", "imported"),
+])
+def test_import_errors_get_an_import_fallback_question(code, must_mention):
+    report = analyse(run_student_code(code, timeout_s=2))
+    q = fallback_question(report)
+    assert must_mention in q and "variables" not in q
+    assert check_question(q, giveaways=report.giveaways, code=code, student_line_text=report.line_text) == []
+
+
+def test_misspelled_standard_module_is_a_giveaway():
+    report = analyse(run_student_code("import maths\n", timeout_s=2))
+    assert "math" in report.giveaways

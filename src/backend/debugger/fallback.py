@@ -11,6 +11,9 @@ from .analysis import ErrorReport
 _ATTR_RE = re.compile(r"^'(?P<type>[\w.]+)' object has no attribute '(?P<attr>\w+)'")
 _MOD_ATTR_RE = re.compile(r"^module '(?P<mod>[\w.]+)' has no attribute '(?P<attr>\w+)'")
 _NAME_RE = re.compile(r"^name '(?P<name>\w+)' is not defined")
+_IMPORT_HINT_RE = re.compile(r"Did you forget to import '(?P<mod>[\w.]+)'")
+_NO_MODULE_RE = re.compile(r"^No module named '(?P<mod>[\w.]+)'")
+_CANT_IMPORT_RE = re.compile(r"^cannot import name '(?P<name>\w+)' from '(?P<mod>[\w.]+)'")
 
 _FRIENDLY_TYPE = {
     "str": "a string", "list": "a list", "dict": "a dictionary", "int": "an integer",
@@ -41,8 +44,24 @@ def fallback_question(report: ErrorReport) -> str:
         if m:
             return (f"On {line} you use {m.group('mod')}.{m.group('attr')}. Does the {m.group('mod')} "
                     f"module really contain something called {m.group('attr')}?")
+    if et == "ModuleNotFoundError":
+        m = _NO_MODULE_RE.match(msg)
+        if m:
+            mod = m.group("mod")
+            return (f"On {line} you import {mod}. Is {mod} a module that comes with Python, and if so, "
+                    "is its name spelled exactly the way Python spells it?")
+    if et == "ImportError":
+        m = _CANT_IMPORT_RE.match(msg)
+        if m:
+            return (f"On {line} you import {m.group('name')} from {m.group('mod')}. Does the "
+                    f"{m.group('mod')} module really contain something called {m.group('name')}?")
+        return f"On {line}, what exactly is this import line asking Python to load?"
     if et == "NameError":
         m = _NAME_RE.match(msg)
+        if m and _IMPORT_HINT_RE.search(msg):
+            n = m.group("name")
+            return (f"On {line} you use {n}. Where in your program is {n} imported, and does that "
+                    f"happen before {line}?")
         if m:
             n = m.group("name")
             return (f"On {line} you use {n}. Where in your program is {n} created, and is it spelled "

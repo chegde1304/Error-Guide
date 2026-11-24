@@ -14,6 +14,7 @@ import builtins
 import difflib
 import keyword
 import re
+import sys
 from dataclasses import dataclass, field
 
 from .runner import STUDENT_FILENAME, RunResult
@@ -139,6 +140,8 @@ def _add_facts(code: str, report: ErrorReport) -> None:
         _facts_attribute(msg, report)
     elif etype == "NameError":
         _facts_name(code, msg, report)
+    elif etype in ("ModuleNotFoundError", "ImportError"):
+        _facts_import(code, msg, report)
     elif etype == "EOFError":
         report.facts.append(
             "The program called input() but there was no more input to read. Either no input was "
@@ -187,6 +190,37 @@ def _facts_attribute(msg: str, report: ErrorReport) -> None:
         report.facts.append(
             f"Verified: the module '{m.group('mod')}' has nothing called '{m.group('attr')}'."
         )
+
+
+_NO_MODULE_RE = re.compile(r"^No module named '(?P<mod>[\w.]+)'")
+_CANT_IMPORT_RE = re.compile(r"^cannot import name '(?P<name>\w+)' from '(?P<mod>[\w.]+)'")
+
+
+def _facts_import(code: str, msg: str, report: ErrorReport) -> None:
+    m = _NO_MODULE_RE.match(msg)
+    if m:
+        mod = m.group("mod")
+        top = mod.split(".")[0]
+        if top in sys.stdlib_module_names:
+            report.facts.append(f"'{top}' is a standard library module, but '{mod}' does not exist inside it.")
+        else:
+            report.facts.append(
+                f"'{top}' is not a module that comes with Python, and the student's program is a single "
+                f"file (main.py), so there is no {top}.py next to it to import."
+            )
+            close = difflib.get_close_matches(top, sorted(sys.stdlib_module_names), n=2, cutoff=0.75)
+            if close:
+                report.facts.append(f"Close standard library module names: {', '.join(close)}.")
+                report.giveaways.update(close)
+        return
+    m = _CANT_IMPORT_RE.match(msg)
+    if m:
+        report.facts.append(
+            f"Verified: the module '{m.group('mod')}' has nothing called '{m.group('name')}' to import."
+        )
+        sugg = re.search(r"Did you mean: '(\w+)'", msg)
+        if sugg:
+            report.giveaways.add(sugg.group(1))
 
 
 def _facts_name(code: str, msg: str, report: ErrorReport) -> None:
