@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import asdict, dataclass, field
+from time import perf_counter
 from typing import Any
 
 from .analysis import ErrorReport, analyse
@@ -14,7 +15,7 @@ from .fallback import fallback_question, logic_fallback_question
 from .guardrails import check_question, logic_giveaway_problems, new_code_problems
 from .logic import CATEGORIES, analyse_logic
 from .prompts import LOGIC_PROMPT_VERSION, LOGIC_SYSTEM_PROMPT, PROMPT_VERSION, build_logic_message
-from .providers import HintDraft, HintModel, default_hint_model
+from .providers import HintDraft, HintModel, default_hint_model, record_model_seconds
 from .runner import RunResult, run_student_code
 
 log = logging.getLogger(__name__)
@@ -116,12 +117,15 @@ def logic_hint_for_report(code: str, report: ErrorReport, model: HintModel | Non
     feedback: str | None = None
     rejected: list[dict[str, Any]] = []
     for attempt in range(1, MAX_ATTEMPTS + 1):
+        started = perf_counter()
         try:
             draft = model.structured(LOGIC_SYSTEM_PROMPT, build_logic_message(code, report, feedback), LogicDraft)
         except Exception as exc:  # never leave the student with nothing
+            record_model_seconds(internal, started)
             log.warning("logic hint model call failed: %s", exc)
             internal["fallback_reason"] = f"model call failed: {type(exc).__name__}: {exc}"
             break
+        record_model_seconds(internal, started)
         giveaways = {g for g in draft.giveaways if g}
         cause_text = _line_text(code, draft.cause_line)
         problems = check_question(draft.question, giveaways=giveaways, code=code, student_line_text=cause_text)
@@ -172,12 +176,15 @@ def hint_for_report(code: str, report: ErrorReport, model: HintModel | None = No
     feedback: str | None = None
     rejected: list[dict[str, Any]] = []
     for attempt in range(1, MAX_ATTEMPTS + 1):
+        started = perf_counter()
         try:
             draft = model.draft(code, report, feedback)
         except Exception as exc:  # network, auth, refusal, schema: never leave the student with nothing
+            record_model_seconds(internal, started)
             log.warning("stage 1 model call failed: %s", exc)
             internal["fallback_reason"] = f"model call failed: {type(exc).__name__}: {exc}"
             break
+        record_model_seconds(internal, started)
         giveaways = set(report.giveaways) | {g for g in draft.giveaways if g}
         problems = check_question(
             draft.question, giveaways=giveaways, code=code, student_line_text=report.line_text

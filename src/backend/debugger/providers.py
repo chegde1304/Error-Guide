@@ -14,13 +14,17 @@ guardrails, retry and rule-based fallback in hints.py work the same for both.
 
 from __future__ import annotations
 
+import logging
 import os
+import time
 from typing import Any, Protocol, TypeVar
 
 from pydantic import BaseModel, Field
 
 from .analysis import ErrorReport
 from .prompts import SYSTEM_PROMPT, build_user_message
+
+log = logging.getLogger(__name__)
 
 DEFAULT_CLAUDE_MODEL = "claude-opus-5-5"
 DEFAULT_GEMINI_MODEL = "gemini-3.5-flash"
@@ -63,6 +67,7 @@ class ClaudeHintModel:
         # Server-side refusal fallback exists for Opus/Sonnet/Fable, not for Haiku.
         fallback = {} if "haiku" in self.model else {
             "betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default"}
+        started = time.perf_counter()
         response = self.client.beta.messages.parse(
             model=self.model,
             max_tokens=16000,
@@ -73,6 +78,7 @@ class ClaudeHintModel:
             messages=[{"role": "user", "content": user}],
             output_format=schema,
         )
+        _log_claude_call(self.name, schema.__name__, time.perf_counter() - started, response)
         if response.stop_reason == "refusal":
             raise RuntimeError("model declined the request")
         if response.stop_reason == "max_tokens":
@@ -94,6 +100,7 @@ class GeminiHintModel:
     def structured(self, system: str, user: str, schema: type[T]) -> T:
         from google.genai import types
 
+        started = time.perf_counter()
         response = self.client.models.generate_content(
             model=self.model,
             contents=user,
@@ -103,12 +110,54 @@ class GeminiHintModel:
                 response_schema=schema,
             ),
         )
+        _log_gemini_call(self.name, schema.__name__, time.perf_counter() - started, response)
         parsed = response.parsed
         if isinstance(parsed, schema):
             return parsed
         if response.text:  # some SDK versions leave parsing to the caller
             return schema.model_validate_json(response.text)
         raise RuntimeError("model returned no structured output (possibly blocked by a safety filter)")
+
+
+def record_model_seconds(internal: dict[str, Any], started: float) -> None:
+    """Adds how long one model call took (since `started`, a perf_counter value) to a hint's
+    internal record, for the timing log. A draft rejected by the guardrails adds a second call."""
+    internal.setdefault("model_seconds", []).append(round(time.perf_counter() - started, 3))
+
+
+def _count(usage: Any, name: str) -> int:
+    value = getattr(usage, name, None)
+    return value if isinstance(value, int) else 0
+
+
+def _log_claude_call(name: str, schema: str, seconds: float, response: Any) -> None:
+    """One line per model call: how long it took and where the output tokens went.
+    output_tokens includes the model's thinking, which is never returned as text, so the
+    thinking share is estimated as output_tokens minus the visible answer (~4 characters
+    a token)."""
+    usage = getattr(response, "usage", None)
+    out = _count(usage, "output_tokens")
+    visible = sum(len(getattr(b, "text", "") or "") for b in getattr(response, "content", None) or []
+                  if getattr(b, "type", None) == "text") // 4
+    log.info(
+        "model call %s %s: %.2f s, input %d tokens (%d from cache), output %d tokens "
+        "(answer ~%d, thinking ~%d), stop %s",
+        name, schema, seconds,
+        _count(usage, "input_tokens") + _count(usage, "cache_read_input_tokens")
+        + _count(usage, "cache_creation_input_tokens"),
+        _count(usage, "cache_read_input_tokens"), out, visible, max(out - visible, 0),
+        getattr(response, "stop_reason", None),
+    )
+
+
+def _log_gemini_call(name: str, schema: str, seconds: float, response: Any) -> None:
+    usage = getattr(response, "usage_metadata", None)
+    log.info(
+        "model call %s %s: %.2f s, input %d tokens (%d from cache), output %d tokens (answer %d, thinking %d)",
+        name, schema, seconds, _count(usage, "prompt_token_count"), _count(usage, "cached_content_token_count"),
+        _count(usage, "candidates_token_count") + _count(usage, "thoughts_token_count"),
+        _count(usage, "candidates_token_count"), _count(usage, "thoughts_token_count"),
+    )
 
 
 def default_hint_model() -> HintModel | None:

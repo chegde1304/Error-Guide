@@ -146,3 +146,18 @@ def test_stage1_without_expected_output_still_needs_an_error(client):
     assert client.post("/api/hints/stage1", json={"code": SUM, "execution": execution}).status_code == 422
     r = client.post("/api/hints/stage1", json={"code": SUM, "execution": execution, "expected": "10"})
     assert r.status_code == 422  # the output matched, so there is nothing to hint about
+
+
+def test_hint_routes_log_where_the_time_went(client, caplog):
+    caplog.set_level("INFO", logger="debugger.api")
+    run = _crash(client)
+    execution = {k: run[k] for k in ("stdout", "stderr", "exit_code", "timed_out")}
+    client.post("/api/hints/stage1", json={"code": ISVOWEL, "stdin": "a\n", "execution": execution})
+    client.post("/api/hints/followup", json={
+        "code": ISVOWEL, "stdin": "a\n", "execution": execution,
+        "turns": [{"question": "Is isvowel a string method?", "reply": "not sure"}],
+    })
+    lines = [r.getMessage() for r in caplog.records if " timing: " in r.getMessage()]
+    assert [line.split()[0] for line in lines] == ["stage1", "stage2"]
+    # No model here, so no model calls; the rule-based question is all "checks".
+    assert all("model 0.00 s over 0 call(s)" in line and "source fallback" in line for line in lines)

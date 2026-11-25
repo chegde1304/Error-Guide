@@ -23,6 +23,7 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import asdict, dataclass, field
+from time import perf_counter
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
@@ -44,7 +45,7 @@ from .prompts import (
     MAX_FOLLOWUP_QUESTIONS,
     build_followup_message,
 )
-from .providers import HintModel, default_hint_model
+from .providers import HintModel, default_hint_model, record_model_seconds
 from .runner import RunResult
 
 log = logging.getLogger(__name__)
@@ -121,6 +122,7 @@ def followup_for_report(
     feedback: str | None = None
     rejected: list[dict[str, Any]] = []
     for attempt in range(1, MAX_ATTEMPTS + 1):
+        started = perf_counter()
         try:
             draft = model.structured(
                 FOLLOWUP_SYSTEM_PROMPT,
@@ -128,9 +130,11 @@ def followup_for_report(
                 FollowUpDraft,
             )
         except Exception as exc:  # network, auth, refusal, schema: never leave the student with nothing
+            record_model_seconds(internal, started)
             log.warning("stage 2 model call failed: %s", exc)
             internal["fallback_reason"] = f"model call failed: {type(exc).__name__}: {exc}"
             break
+        record_model_seconds(internal, started)
         problems = _check(draft, report, code, final, student_words, earlier_questions)
         if not problems:
             log.info("stage 2 %s (%s) from %s on attempt %d", draft.response_type, draft.assessment,

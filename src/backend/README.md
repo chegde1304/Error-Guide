@@ -178,6 +178,23 @@ the failure is logged.
 The dashboard's AI insight is written by the hint model (Claude or Gemini),
 from counts and cleaned error messages only, never code.
 
+## Where the time goes
+
+Each hint request logs one line saying where its wait went, plus one line per
+model call (look for them in the backend's console or container log):
+
+```
+INFO:     debugger.providers: model call claude:claude-haiku-5-5 HintDraft: 4.31 s, input 1520 tokens (1180 from cache), output 1210 tokens (answer ~140, thinking ~1070), stop end_turn
+INFO:     debugger.api: stage1 timing: 4.62 s total = model 4.31 s over 1 call(s) [4.31] + checks 0.01 s + saving 0.30 s; source model
+```
+
+* **model** is the time spent waiting for Claude or Gemini. Two calls mean
+  the guardrails rejected the first draft and the model was asked again.
+* **thinking** is the share of the output tokens the model spent reasoning
+  before it wrote the answer (an estimate for Claude: output tokens minus the
+  visible answer at about 4 characters a token).
+* **saving** is the database write for the dashboard.
+
 ## Tests and eval
 
 ```bash

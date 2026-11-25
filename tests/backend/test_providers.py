@@ -92,3 +92,39 @@ def test_unknown_provider_is_an_error(clean_env):
     clean_env.setenv("DEBUGGER_PROVIDER", "openai")
     with pytest.raises(ValueError):
         default_hint_model()
+
+
+class FakeClaude:
+    """Stands in for anthropic.Anthropic(); returns one parsed draft with usage numbers."""
+
+    def __init__(self, d, output_tokens=900):
+        self.calls = []
+        self.response = SimpleNamespace(
+            stop_reason="end_turn", parsed_output=d,
+            content=[SimpleNamespace(type="thinking", thinking=""),
+                     SimpleNamespace(type="text", text=d.model_dump_json())],
+            usage=SimpleNamespace(input_tokens=300, cache_read_input_tokens=1100,
+                                  cache_creation_input_tokens=0, output_tokens=output_tokens),
+        )
+        self.beta = SimpleNamespace(messages=SimpleNamespace(parse=self._parse))
+
+    def _parse(self, **kwargs):
+        self.calls.append(kwargs)
+        return self.response
+
+
+def test_each_model_call_logs_its_time_and_thinking_tokens(caplog):
+    caplog.set_level("INFO", logger="debugger.providers")
+    hint = generate_stage1_hint(CODE, model=ClaudeHintModel(FakeClaude(draft(GOOD)), "claude-haiku-5-5"))
+    assert hint.source == "model" and len(hint.internal["model_seconds"]) == 1
+    line = next(r.getMessage() for r in caplog.records if r.getMessage().startswith("model call"))
+    assert "claude:claude-haiku-5-5 HintDraft" in line
+    assert "input 1400 tokens (1100 from cache)" in line and "output 900 tokens" in line
+    answer = len(draft(GOOD).model_dump_json()) // 4
+    assert f"(answer ~{answer}, thinking ~{900 - answer})" in line
+
+
+def test_a_rejected_draft_shows_up_as_a_second_timed_call():
+    client = FakeGemini([parsed(draft("On line 2, did you mean isupper?")), parsed(draft(GOOD))])
+    hint = generate_stage1_hint(CODE, model=GeminiHintModel(client))
+    assert len(hint.internal["model_seconds"]) == 2
