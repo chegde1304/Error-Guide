@@ -68,3 +68,18 @@ def test_import_errors_get_an_import_fallback_question(code, must_mention):
 def test_misspelled_standard_module_is_a_giveaway():
     report = analyse(run_student_code("import maths\n", timeout_s=2))
     assert "math" in report.giveaways
+
+
+def test_power_operator_and_dunder_names_are_not_markdown():
+    code = "x = 10.0\nprint(x ** 1000)\n"
+    q = "On line 2 you work out x ** 1000. Roughly how big is that, and can a decimal number get that big?"
+    assert check_question(q, giveaways=set(), code=code) == []
+    assert check_question("Is **x** too big on line 2?", giveaways=set(), code=code)
+
+
+def test_overflow_fallback_questions_pass_the_checks():
+    code = "x = 10.0\nprint(x ** 1000)\n"
+    report = analyse(run_student_code(code, timeout_s=2))
+    from debugger.fallback import followup_fallback
+    for q in (fallback_question(report), followup_fallback(report, 1)):
+        assert check_question(q, giveaways=report.giveaways, code=code, student_line_text=report.line_text) == []

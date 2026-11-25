@@ -267,6 +267,34 @@ RULES: list[Rule] = [
         "Your code divided by zero",
         f"{at} your code divides a number by zero, which has no answer in maths, so Python stops.",
     )),
+    # ---- OverflowError: a number too big for what it is used in ----
+    _r("OverflowError", r"Numerical result out of range|integer division result too large")(lambda m, at: (
+        "The result is too big for a decimal number",
+        f"{at} the calculation gives a result too big to store as a decimal number (a float). Floats "
+        "have a size limit, roughly a number 309 digits long, and this result goes past it.",
+    )),
+    _r("OverflowError", r"^math range error")(lambda m, at: (
+        "A math function's result is too big",
+        f"{at} a function from the math module gives back a result too big to store as a decimal number "
+        "(a float). Floats have a size limit, roughly a number 309 digits long, and this result goes past it.",
+    )),
+    _r("OverflowError", r"too large to convert to float")(lambda m, at: (
+        "This whole number is too big to turn into a decimal",
+        f"{at} a whole number (an int) has to become a decimal number (a float), but it is too big. "
+        "Whole numbers in Python can be as big as you like, but floats have a size limit, roughly "
+        "a number 309 digits long.",
+    )),
+    _r("OverflowError", r"cannot convert float (?P<what>infinity|NaN) to integer")(lambda m, at: (
+        f"{'Infinity' if m['what'] == 'infinity' else 'NaN (not a number)'} can't become a whole number",
+        f"{at} you turn a decimal value into a whole number, but the value is "
+        f"{'infinity (inf)' if m['what'] == 'infinity' else 'NaN, which means not a number'}, and there "
+        "is no whole number for that.",
+    )),
+    _r("OverflowError", r"too large to convert to C")(lambda m, at: (
+        "This number is too big for that function",
+        f"{at} you give a function a number that is bigger than it can handle, even though Python itself "
+        "can store a number that big.",
+    )),
     _r("RecursionError", r"")(lambda m, at: (
         "A function kept calling itself and never stopped",
         f"{at} a function calls itself, which calls itself again, and so on, until Python gave up "
@@ -432,6 +460,8 @@ _GENERAL = {
     "TypeError": ("A value is the wrong type for this",
                   "{at} your code does something with a value whose type (text, number, list, None, ...) "
                   "doesn't allow it."),
+    "OverflowError": ("A number got too big",
+                      "{at} a calculation produced a number too big for what it is used in."),
     "ValueError": ("A value has the right type but can't be used",
                    "{at} a function was given a value of the right type, but the value itself doesn't "
                    "make sense for it."),

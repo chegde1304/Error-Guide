@@ -86,6 +86,9 @@ def fallback_question(report: ErrorReport) -> str:
         return f"On {line}, which keys does the dictionary actually contain at that moment?"
     if et == "ZeroDivisionError":
         return f"On {line}, what value is the number you divide by, and where does that value come from?"
+    if et == "OverflowError":
+        return (f"On {line}, roughly how big would the result be, and is there a limit to how big a "
+                "decimal number can get in Python?")
     if et in ("IndentationError", "TabError"):
         return f"Look at the indentation around {line}: which block is each of these lines meant to belong to?"
     if et == "SyntaxError":
@@ -164,6 +167,9 @@ def followup_fallback(report: ErrorReport, turn: int) -> str:
         return f"Just before {line}, print the dictionary's keys(). Is the key you ask for in that list, spelled exactly the same?"
     if et == "ZeroDivisionError":
         return f"Just before {line}, print the number you divide by. Which earlier line gave it that value?"
+    if et == "OverflowError":
+        return (f"Try print(10.0 ** 300) and then print(10.0 ** 400) on their own. Which one works, and "
+                f"what does that tell you about the number on {line}?")
     if et in ("SyntaxError", "IndentationError", "TabError"):
         if turn == 1:
             return (f"Read {line} one symbol at a time, and the line just above it. Is every bracket and "

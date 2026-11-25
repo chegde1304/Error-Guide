@@ -145,6 +145,12 @@ def _add_facts(code: str, report: ErrorReport) -> None:
         _facts_import(code, msg, report)
     elif etype == "ValueError" and _EMPTY_ITERABLE_RE.match(msg):
         _facts_empty_iterable(code, msg, report)
+    elif etype == "OverflowError":
+        report.facts.append(
+            "Python whole numbers (int) have no size limit, but decimal numbers (float) do: the largest "
+            "float is about 1.8e308 (a number roughly 309 digits long). A float calculation whose result "
+            "goes past that, or an int too big to convert to a float, raises OverflowError."
+        )
     elif etype == "EOFError":
         report.facts.append(
             "The program called input() but there was no more input to read. Either no input was "

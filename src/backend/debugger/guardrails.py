@@ -26,6 +26,9 @@ _BANNED_PHRASES = [
 ]
 
 _IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+# Markdown bold (**word**) or a heading. A bare ** is Python's power operator and
+# __name__ is a normal identifier, so neither counts.
+_MARKDOWN_RE = re.compile(r"(?<![\w)\]])\*\*[A-Za-z](?:[^*]*?[A-Za-z.!?])?\*\*(?![\w(\[])|^#")
 
 
 def check_question(
@@ -47,7 +50,7 @@ def check_question(
     words = len(q.split())
     if words > max_words:
         problems.append(f"It is {words} words long; keep it to {max_words - 5} words or fewer.")
-    if "`" in q or "```" in q or re.search(r"(\*\*|__|^#)", q):
+    if "`" in q or "```" in q or _MARKDOWN_RE.search(q):
         problems.append("It contains Markdown or backticks; write plain text.")
     if "\n" in q:
         problems.append("It must be a single paragraph.")
@@ -118,7 +121,7 @@ def check_answer(
     words = len(a.split())
     if words > MAX_ANSWER_WORDS:
         problems.append(f"It is {words} words long; keep it to {MAX_ANSWER_WORDS - 5} words or fewer.")
-    if "`" in a or re.search(r"(\*\*|__|^#)", a):
+    if "`" in a or _MARKDOWN_RE.search(a):
         problems.append("It contains Markdown or backticks; write plain text.")
     if "\n" in a:
         problems.append("It must be a single paragraph.")
