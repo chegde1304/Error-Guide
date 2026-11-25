@@ -112,7 +112,7 @@ def _r(error_type: str, pattern: str):
 
 
 RULES: list[Rule] = [
-    # ---- NameError / UnboundLocalError ----
+    # === NameError / UnboundLocalError ===
     # Python 3.12+ adds "Did you forget to import 'math'?" when the name is a standard module.
     _r("NameError", r"^name '(?P<n>\w+)' is not defined\. Did you forget to import '(?P<mod>[\w.]+)'")(lambda m, at: (
         f"{m['n']} is a module that hasn't been imported",
@@ -129,7 +129,7 @@ RULES: list[Rule] = [
         f"{at} the function reads {m['n']}, but inside this function {m['n']} has not been given "
         "a value yet when that line runs.",
     )),
-    # ---- AttributeError ----
+    # === AttributeError ===
     _r("AttributeError", r"^'NoneType' object has no attribute '(?P<a>\w+)'")(lambda m, at: (
         f"The value is None, so it has no .{m['a']}",
         f"{at} you use .{m['a']} on a value, but that value is None, which means \"no value\". "
@@ -145,7 +145,7 @@ RULES: list[Rule] = [
         f"{at} you use {m['mod']}.{m['a']}, but Python couldn't find anything called {m['a']} "
         f"inside the {m['mod']} module.",
     )),
-    # ---- TypeError ----
+    # === TypeError ===
     _r("TypeError", r'^can only concatenate str \(not "(?P<t>\w+)"\) to str')(lambda m, at: (
         f"Text and {_short(m['t'])} can't be joined with +",
         f"{at} you use + between a string (text) and {type_name(m['t'])}. Python only uses + to "
@@ -219,7 +219,7 @@ RULES: list[Rule] = [
         f"{at} you call {m['f']}() with {m['got']} value(s) in the brackets, but it is written to "
         f"take {m['want']}.",
     )),
-    # ---- ValueError ----
+    # === ValueError ===
     _r("ValueError", r"^(?P<f>max|min)\(\) (?:iterable argument is empty|arg is an empty sequence)")(lambda m, at: (
         f"{m['f']}() was given nothing to look at",
         f"{at} you call {m['f']}() on something that has no values in it at that moment, so there is no "
@@ -249,7 +249,7 @@ RULES: list[Rule] = [
         f"{at} a function from the math module was given a number outside the range it works for "
         "(for example the square root of a negative number).",
     )),
-    # ---- Lookups and arithmetic ----
+    # === Lookups and arithmetic ===
     _r("IndexError", r"^(?P<t>list|string|tuple|range object) index out of range")(lambda m, at: (
         f"That position doesn't exist in the {m['t'].replace(' object', '')}",
         f"{at} you ask for an item by its position with [ ], but the "
@@ -267,7 +267,7 @@ RULES: list[Rule] = [
         "Your code divided by zero",
         f"{at} your code divides a number by zero, which has no answer in maths, so Python stops.",
     )),
-    # ---- OverflowError: a number too big for what it is used in ----
+    # === OverflowError: a number too big for what it is used in ===
     _r("OverflowError", r"Numerical result out of range|integer division result too large")(lambda m, at: (
         "The result is too big for a decimal number",
         f"{at} the calculation gives a result too big to store as a decimal number (a float). Floats "
@@ -300,7 +300,7 @@ RULES: list[Rule] = [
         f"{at} a function calls itself, which calls itself again, and so on, until Python gave up "
         "after about a thousand calls.",
     )),
-    # ---- Input and files ----
+    # === Input and files ===
     _r("EOFError", r"")(lambda m, at: (
         "The program asked for input but there was none",
         f"{at} input() waits for something to be typed, but there was no input left to read. "
@@ -320,7 +320,7 @@ RULES: list[Rule] = [
         f"{at} you import {m['n']} from {m['mod']}, but {m['mod']} doesn't contain anything with "
         "that name.",
     )),
-    # ---- Syntax ----
+    # === Syntax ===
     # Python's own suggestions first: they say the most about what went wrong.
     _r("SyntaxError", r"Perhaps you forgot a comma")(lambda m, at: (
         "Python thinks a comma (,) is missing",

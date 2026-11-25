@@ -63,7 +63,7 @@ app.include_router(student_sessions_router)
 app.include_router(dashboard_router)
 
 
-# ---- Schemas (mirrored in frontend/src/types.ts) ---------------------------------
+# === Schemas (mirrored in frontend/src/types.ts) ===
 
 
 class ExecutionError(BaseModel):
@@ -176,7 +176,7 @@ class Stage1Response(BaseModel):
     category_label: str | None = None
 
 
-# ---- Routes ----------------------------------------------------------------------
+# === Routes ===
 
 
 @app.get("/health")

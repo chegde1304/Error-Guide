@@ -47,7 +47,7 @@ WINDOW_LABELS = {
 MIN_ERRORS = 3
 
 
-# ---- Schemas (mirrored in frontend/src/types.ts) ----------------------------------
+# === Schemas (mirrored in frontend/src/types.ts) ===
 
 
 class AnalyticsConcept(BaseModel):
@@ -116,7 +116,7 @@ class InsightDraft(BaseModel):
     summary: str = Field(description="The teaching insight: exactly three sentences, plain text.")
 
 
-# ---- Helpers -----------------------------------------------------------------------
+# === Helpers ===
 
 
 def _percent(count: int, total: int) -> float:
@@ -146,7 +146,7 @@ def _outcomes(resolved: int, attempted: int, untried: int, total: int) -> list[A
 _TYPE = "COALESCE(NULLIF(TRIM(c.error_type), ''), 'Unknown error')"
 
 
-# ---- Cohort analytics --------------------------------------------------------------
+# === Cohort analytics ===
 
 
 def cohort_analytics(date_range: str, course: str | None) -> AnalyticsResponse:
@@ -243,7 +243,7 @@ async def get_cohort_analytics(
     return await run_in_threadpool(cohort_analytics, date_range, course or None)
 
 
-# ---- AI insight ----------------------------------------------------------------------
+# === AI insight ===
 
 INSIGHT_SYSTEM_PROMPT = """You are an experienced instructor who teaches first-year programming.
 You are given counts about one error type that students hit in a debugging tool: how many errors,

@@ -76,7 +76,7 @@ def build_user_message(code: str, report: ErrorReport, retry_feedback: str | Non
     return "\n\n".join(parts)
 
 
-# ---- Stage 2: respond to the student's reply ---------------------------------------
+# === Stage 2: respond to the student's reply ===
 
 FOLLOWUP_PROMPT_VERSION = "stage2-v4"
 MAX_FOLLOWUP_QUESTIONS = 3  # after this many follow-up questions, the tool answers
@@ -223,7 +223,7 @@ def build_followup_message(
     return "\n\n".join(parts)
 
 
-# ---- Logic errors: the program ran, but printed something unexpected ---------------
+# === Logic errors: the program ran, but printed something unexpected ===
 
 LOGIC_PROMPT_VERSION = "logic-v1"
 

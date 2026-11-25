@@ -36,7 +36,7 @@ CATEGORY_LABELS = {
 _NUMBER_RE = re.compile(r"-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?")
 
 
-# ---- Comparing the outputs ---------------------------------------------------------
+# === Comparing the outputs ===
 
 
 @dataclass
@@ -145,7 +145,7 @@ def describe_difference(cmp: OutputComparison) -> tuple[str, str]:
     return (title, f"Line {n} of the output is \"{cmp.actual_line}\", but you expected \"{cmp.expected_line}\".")
 
 
-# ---- Reading the code ---------------------------------------------------------------
+# === Reading the code ===
 
 
 @dataclass

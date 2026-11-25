@@ -199,7 +199,7 @@ def _empty_iterable_question(report: ErrorReport, line: str, turn: int) -> str:
             "or something that hands them out one at a time?")
 
 
-# ---- Logic errors (logic.py): the program ran but printed something unexpected ------
+# === Logic errors (logic.py): the program ran but printed something unexpected ===
 
 
 def _quote(text: str, limit: int = 50) -> str:

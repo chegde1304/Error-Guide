@@ -25,7 +25,7 @@ from sqlmodel import Field, Session, SQLModel, create_engine, select
 log = logging.getLogger("debugger.db")
 
 
-# ---- Connection --------------------------------------------------------------------
+# === Connection ===
 
 
 def database_enabled() -> bool:
@@ -69,7 +69,7 @@ def require_database() -> None:
         raise HTTPException(503, "Saving is not set up on this server (DATABASE_URL is missing).")
 
 
-# ---- Tables (mirror src/database/schema/schema.sql) ---------------------------------
+# === Tables (mirror src/database/schema/schema.sql) ===
 
 
 class Submission(SQLModel, table=True):
@@ -174,7 +174,7 @@ class ChatMessage(SQLModel, table=True):
     )
 
 
-# ---- Saving runs ---------------------------------------------------------------------
+# === Saving runs ===
 
 
 def code_hash(code: str) -> str:
@@ -243,7 +243,7 @@ def _resolve(db: Session, session_id: str, *, include_logic: bool) -> None:
         db.add(row)
 
 
-# ---- Logic errors and hints ----------------------------------------------------------
+# === Logic errors and hints ===
 
 LOGIC_ERROR = "LogicError"
 LOGIC_MESSAGE = "The output differs from what was expected"

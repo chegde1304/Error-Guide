@@ -183,7 +183,7 @@ def repeats_earlier_question(question: str, earlier: list[str], threshold: float
     return False
 
 
-# ---- Logic errors -------------------------------------------------------------------
+# === Logic errors ===
 
 _CALL_FRAGMENT_RE = re.compile(r"\b([A-Za-z_]\w*)\(([^()]*)\)")
 _COMPARE_FRAGMENT_RE = re.compile(r"\b([A-Za-z_]\w*)\s*(<=|>=|==|!=|<|>)\s*([\w.]+)")

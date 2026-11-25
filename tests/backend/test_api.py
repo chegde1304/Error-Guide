@@ -112,7 +112,7 @@ def test_followup_needs_a_reply(client):
     assert r.status_code == 422
 
 
-# ---- Logic errors ------------------------------------------------------------------
+# === Logic errors ===
 
 SUM = "total = 0\nfor i in range(1, 5):\n    total = total + i\nprint(total)\n"
 

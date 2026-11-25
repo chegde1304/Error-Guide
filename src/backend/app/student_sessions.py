@@ -30,7 +30,7 @@ router = APIRouter(prefix="/api/student", tags=["student-sessions"])
 _NOT_FOUND = HTTPException(404, "Session not found")
 
 
-# ---- Schemas (mirrored in frontend/src/types.ts) ----------------------------------
+# === Schemas (mirrored in frontend/src/types.ts) ===
 
 ChatRole = Literal["student", "assistant", "event"]
 
@@ -86,7 +86,7 @@ class StudentSessionDetail(BaseModel):
     messages: list[ChatMessageRecord]
 
 
-# ---- Queries -----------------------------------------------------------------------
+# === Queries ===
 
 # The latest error of each session, whether any error is still unresolved,
 # whether the last run finished without an error or timeout (NULL if the code
@@ -228,7 +228,7 @@ def save_state(
         return True
 
 
-# ---- Routes ------------------------------------------------------------------------
+# === Routes ===
 
 
 @router.get("/me")

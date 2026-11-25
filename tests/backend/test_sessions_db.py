@@ -41,7 +41,7 @@ def new_session(client, student, course="CSSE1001"):
     return sid
 
 
-# ---- Saving runs ---------------------------------------------------------------------
+# === Saving runs ===
 
 
 def test_run_is_saved_with_its_error(client, logins, sql):
@@ -101,7 +101,7 @@ def test_without_a_database_nothing_is_saved(monkeypatch, piston_url):
     assert r.status_code == 503 and "DATABASE_URL" in r.json()["detail"]
 
 
-# ---- Logins --------------------------------------------------------------------------
+# === Logins ===
 
 
 def test_session_routes_need_a_student_login(client, logins):
@@ -141,7 +141,7 @@ def test_legacy_hs256_tokens_work_with_the_jwt_secret(client, logins, sql, monke
     assert client.get("/api/student/me", headers=h).json() == {"email": "legacy@example.edu"}
 
 
-# ---- Sessions ------------------------------------------------------------------------
+# === Sessions ===
 
 
 def test_session_lifecycle(client, logins):

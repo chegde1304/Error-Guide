@@ -44,7 +44,7 @@ def run(code, stdin=""):
     return run_student_code(code, stdin=stdin, timeout_s=3)
 
 
-# ---- Comparing outputs ---------------------------------------------------------------
+# === Comparing outputs ===
 
 
 def test_same_output_matches_ignoring_trailing_spaces_and_blank_lines():
@@ -72,7 +72,7 @@ def test_difference_is_described_in_plain_english(actual, expected, says):
     assert says in message
 
 
-# ---- Guessing the kind of mistake -----------------------------------------------------
+# === Guessing the kind of mistake ===
 
 
 @pytest.mark.parametrize("case", CASES, ids=[c.id for c in CASES])
@@ -105,7 +105,7 @@ def test_output_with_no_clues_is_other():
     assert report.details["category"] == "other"
 
 
-# ---- Guardrails for logic hints --------------------------------------------------------
+# === Guardrails for logic hints ===
 
 
 def test_code_that_is_not_in_the_program_is_rejected():
@@ -129,7 +129,7 @@ def test_rule_based_questions_pass_the_question_checks():
         assert not new_code_problems(hint.question, case.code), (case.id, hint.question)
 
 
-# ---- Stage 1 with a model ---------------------------------------------------------------
+# === Stage 1 with a model ===
 
 
 GOOD = "You expected 15 but got 10. On line 2 you wrote range(1, 5). Which values does i actually take, first and last?"
@@ -168,7 +168,7 @@ def test_prompt_stays_short_for_haiku():
     assert len(LOGIC_SYSTEM_PROMPT.split()) < 550
 
 
-# ---- Stage 2 ------------------------------------------------------------------------------
+# === Stage 2 ===
 
 
 def test_followups_without_a_model_step_down_then_answer():
