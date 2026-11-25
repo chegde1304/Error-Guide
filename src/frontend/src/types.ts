@@ -33,6 +33,22 @@ export interface Stage1Hint {
   error_line: number | null;
   cause_line: number | null;
   source: "model" | "fallback";
+  // Logic errors only: the kind of mistake ("off_by_one", "recursion_base_case",
+  // "calculation", "missing_return" or "other") and its label for the student,
+  // e.g. "an off-by-one mistake".
+  category?: string | null;
+  category_label?: string | null;
+}
+
+// /api/check-output: a finished run's output against what the student expected.
+// first_diff is the 1-based output line where they first differ.
+export interface OutputCheck {
+  matches: boolean;
+  title: string;
+  message: string;
+  first_diff: number | null;
+  expected_line: string | null;
+  actual_line: string | null;
 }
 
 // Stage 2: one question the student was asked and what they replied.

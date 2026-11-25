@@ -1,6 +1,8 @@
 /**
  * Main app component. Sets up the page routes and contains the whole
- * student page: code editor, run results and the stage 1 hint.
+ * student page: code editor, run results and the stage 1 hint. When a run
+ * finishes without an error, the Expected behaviour tab lets the student
+ * check its output against what they expected, and get hints if it differs.
  */
 import { useEffect, useRef, useState } from "react";
 import Editor, { type OnMount } from "@monaco-editor/react";
@@ -21,7 +23,7 @@ import ProtectedRoute from "./auth/ProtectedRoute";
 import { useAuth } from "./auth/useAuth";
 import { useStudentSession } from "./session/useStudentSession";
 import { loadOrRegisterSession, restoreSession } from "./session/savedSession";
-import type { ExecutionResponse, Stage1Hint } from "./types";
+import type { ExecutionResponse, OutputCheck, Stage1Hint } from "./types";
 import {
   getTourSample,
   startStudentTour,
@@ -29,8 +31,14 @@ import {
 } from "./tour/studentTour";
 import { hasSeenTour } from "./tour/tourStatus";
 import type { Driver } from "driver.js";
-import { executeCode, getStage1Hint, saveSessionState } from "./api";
+import {
+  checkOutput,
+  executeCode,
+  getStage1Hint,
+  saveSessionState,
+} from "./api";
 import FollowUpHints from "./hints/FollowUpHints";
+import ExpectedOutput from "./hints/ExpectedOutput";
 import axios from "axios";
 import { type Theme, getInitialTheme, themeStorageKey } from "./theme";
 
@@ -52,6 +60,7 @@ import {
   Lightbulb,
   CircleHelp,
   History,
+  ListChecks,
 } from "lucide-react";
 
 type MonacoEditor = Parameters<OnMount>[0];
@@ -168,6 +177,16 @@ function App() {
   const [hint, setHint] = useState<Stage1Hint | null>(null);
   const [hintError, setHintError] = useState<string | null>(null);
 
+  // Logic errors: after a run that finished without an error, the student can
+  // type the output they expected (the Expected behaviour tab) and check it.
+  const [outputTab, setOutputTab] = useState<"output" | "expected">("output");
+  const [expected, setExpected] = useState("");
+  const [isChecking, setIsChecking] = useState(false);
+  const [outputCheck, setOutputCheck] = useState<OutputCheck | null>(null);
+  // The expected output that outputCheck (and any hint about it) is for.
+  const [checkedExpected, setCheckedExpected] = useState("");
+  const [checkError, setCheckError] = useState<string | null>(null);
+
   const navigate = useNavigate();
   const location = useLocation();
   const { signOut, session: authSession } = useAuth();
@@ -208,6 +227,12 @@ function App() {
     setIsHintLoading(false);
     setHint(null);
     setHintError(null);
+    setOutputTab("output");
+    setExpected("");
+    setIsChecking(false);
+    setOutputCheck(null);
+    setCheckedExpected("");
+    setCheckError(null);
     setSplit(getSavedSplit(sessionId));
     setIsTourDemo(false);
     setSyncedSessionId(null);
@@ -263,9 +288,15 @@ function App() {
   const mainRef = useRef<HTMLElement | null>(null);
   const tourRef = useRef<Driver | null>(null);
 
-  // A hint can be asked for when the last run crashed or never finished.
+  // The last run finished without an error, so its output can be checked.
+  const ranOk = result !== null && result.error === null && !result.timed_out;
+  // The output was checked and is not what the student expected.
+  const isLogicError = ranOk && outputCheck !== null && !outputCheck.matches;
+  // A hint can be asked for when the last run crashed, never finished, or
+  // printed something other than what the student expected.
   const canAskForHint =
-    result !== null && (result.error !== null || result.timed_out);
+    result !== null &&
+    (result.error !== null || result.timed_out || isLogicError);
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
@@ -383,6 +414,8 @@ function App() {
   const resetProgression = () => {
     setHint(null);
     setHintError(null);
+    setOutputCheck(null);
+    setCheckError(null);
   };
 
   // Load an uploaded file into the editor.
@@ -438,6 +471,13 @@ function App() {
       setResult(response);
       setRanCode(code);
       setRanStdin(stdin);
+      const finished = response.error === null && !response.timed_out;
+      if (!finished) setOutputTab("output");
+      // The student already said what they expect: check the new output too,
+      // so they can see straight away whether their change worked.
+      if (finished && expected.trim() && !isTourDemo) {
+        void runOutputCheck(code, response.stdout, expected);
+      }
       // Keep the code and result so the session can be continued from here.
       if (isSynced && requestSessionId) {
         saveSessionState(requestSessionId, code, response).catch(() => {});
@@ -495,6 +535,37 @@ function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [location.pathname, isSynced, authSession]);
 
+  // Compares a finished run's output with what the student expected. Any
+  // hint from before is about the old comparison, so it is cleared.
+  const runOutputCheck = async (
+    ranWith: string,
+    stdout: string,
+    expectedText: string,
+  ) => {
+    const requestSessionId = sessionId;
+    setHint(null);
+    setHintError(null);
+    setCheckError(null);
+    setIsChecking(true);
+    try {
+      const response = await checkOutput(ranWith, stdout, expectedText);
+      if (sessionIdRef.current !== requestSessionId) return;
+      setOutputCheck(response);
+      setCheckedExpected(expectedText);
+    } catch (err) {
+      if (sessionIdRef.current !== requestSessionId) return;
+      setOutputCheck(null);
+      setCheckError(requestErrorMessage(err, "Failed to check your output."));
+    } finally {
+      if (sessionIdRef.current === requestSessionId) setIsChecking(false);
+    }
+  };
+
+  const handleCheckOutput = () => {
+    if (!result || !ranOk || !expected.trim()) return;
+    void runOutputCheck(ranCode, result.stdout, expected);
+  };
+
   // Asks for the stage 1 hint: one leading question that points at the cause
   // of the error without giving the fix away.
   const handleGetHint = async () => {
@@ -508,7 +579,9 @@ function App() {
     setIsHintLoading(true);
     setHintError(null);
     try {
-      const response = await getStage1Hint(ranCode, ranStdin, result);
+      const response = isLogicError
+        ? await getStage1Hint(ranCode, ranStdin, result, checkedExpected)
+        : await getStage1Hint(ranCode, ranStdin, result);
       if (sessionIdRef.current !== requestSessionId) return;
       setHint(response);
     } catch (err) {
@@ -772,11 +845,73 @@ function App() {
                     data-tour="output"
                     className="student-panel card flex min-h-55 flex-col overflow-hidden rounded-box border border-base-300 bg-base-200 shadow-sm xl:min-h-0 xl:flex-1"
                   >
-                    <h2 className="student-panel-header rounded-t-box flex items-center gap-2 px-4 py-2 bg-base-300 text-xs text-base-content/60">
-                      <SquareTerminal size={14} />
-                      Output
-                    </h2>
+                    {/* The Expected behaviour tab appears once a run finishes
+                        without an error, for checking the output (logic errors). */}
+                    {ranOk && !isLoading && !isTourDemo ? (
+                      <div
+                        role="tablist"
+                        aria-label="Output panel"
+                        className="student-panel-header rounded-t-box flex items-center gap-1 px-2 py-1 bg-base-300 text-xs"
+                      >
+                        <button
+                          type="button"
+                          role="tab"
+                          id="output-tab"
+                          aria-selected={outputTab === "output"}
+                          aria-controls="output-panel"
+                          className={`flex items-center gap-2 rounded px-2 py-1 ${outputTab === "output" ? "bg-base-100 text-base-content" : "text-base-content/60 hover:text-base-content"}`}
+                          onClick={() => setOutputTab("output")}
+                        >
+                          <SquareTerminal size={14} />
+                          Output
+                        </button>
+                        <button
+                          type="button"
+                          role="tab"
+                          id="expected-tab"
+                          data-tour="expected-tab"
+                          aria-selected={outputTab === "expected"}
+                          aria-controls="expected-panel"
+                          className={`flex items-center gap-2 rounded px-2 py-1 ${outputTab === "expected" ? "bg-base-100 text-base-content" : "text-base-content/60 hover:text-base-content"}`}
+                          onClick={() => setOutputTab("expected")}
+                        >
+                          <ListChecks size={14} />
+                          Expected behaviour
+                        </button>
+                      </div>
+                    ) : (
+                      <h2 className="student-panel-header rounded-t-box flex items-center gap-2 px-4 py-2 bg-base-300 text-xs text-base-content/60">
+                        <SquareTerminal size={14} />
+                        Output
+                      </h2>
+                    )}
+                    {ranOk &&
+                      !isLoading &&
+                      !isTourDemo &&
+                      outputTab === "expected" && (
+                        <div
+                          role="tabpanel"
+                          id="expected-panel"
+                          aria-labelledby="expected-tab"
+                          className="flex flex-1 flex-col"
+                        >
+                          <ExpectedOutput
+                            value={expected}
+                            onChange={setExpected}
+                            onCheck={handleCheckOutput}
+                            isChecking={isChecking}
+                            theme={theme}
+                          />
+                        </div>
+                      )}
                     <div
+                      id="output-panel"
+                      hidden={
+                        ranOk &&
+                        !isLoading &&
+                        !isTourDemo &&
+                        outputTab === "expected"
+                      }
                       ref={outputRef}
                       role="log"
                       aria-label="Program output"
@@ -895,16 +1030,55 @@ function App() {
                           </div>
                         )}
 
-                        {result && !result.timed_out && !result.error && (
+                        {ranOk && !isLogicError && (
                           <div className="alert alert-success text-sm p-3">
                             <CheckCircle2
                               size={16}
                               className="shrink-0 my-auto"
                             />
                             <span className="font-bold my-auto">
-                              Execution Successful
+                              {outputCheck?.matches
+                                ? "Your output matches what you expected"
+                                : "Execution Successful"}
                             </span>
                           </div>
+                        )}
+
+                        {/* A logic error: the program ran, but its output is not
+                            what the student expected. */}
+                        {isLogicError && outputCheck && (
+                          <div
+                            data-tour="logic-error"
+                            className="rounded-box border border-warning/50 bg-warning/10 px-3 py-2 text-sm"
+                            role="alert"
+                          >
+                            <div className="flex min-w-0 items-start gap-2">
+                              <AlertTriangle
+                                size={17}
+                                className="mt-0.5 shrink-0 text-warning"
+                              />
+                              <div className="min-w-0">
+                                <p className="text-xs font-semibold tracking-wide text-base-content/60">
+                                  WHAT HAPPENED
+                                </p>
+                                <p className="font-medium">
+                                  {outputCheck.title}
+                                </p>
+                                <p className="text-base-content/75">
+                                  {outputCheck.message}
+                                </p>
+                              </div>
+                            </div>
+                          </div>
+                        )}
+                        {isChecking && (
+                          <p className="flex items-center gap-2 text-sm opacity-70">
+                            <span className="loading loading-dots loading-sm"></span>
+                            Checking your output...
+                          </p>
+                        )}
+                        {checkError && (
+                          <p className="text-sm text-error">{checkError}</p>
                         )}
 
                         {result?.error && (
@@ -963,16 +1137,50 @@ function App() {
 
                       <div className="student-chat-surface flex-1 bg-base-100 rounded-box border border-base-300 flex flex-col overflow-hidden">
                         <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-x-hidden overflow-y-auto p-3 sm:p-4">
-                          {!canAskForHint && !isLoading && (
-                            <div className="flex flex-1 flex-col items-center justify-center gap-2 text-center text-base opacity-50 sm:flex-row sm:text-lg">
-                              <span>
-                                {result
-                                  ? "No errors to look at. Nice work."
-                                  : "Run your code to see feedback here"}
-                              </span>
-                              <SquareCode className="size-8 sm:size-9" />
-                            </div>
-                          )}
+                          {!canAskForHint &&
+                            !isLoading &&
+                            !(
+                              ranOk &&
+                              !isTourDemo &&
+                              !outputCheck?.matches
+                            ) && (
+                              <div className="flex flex-1 flex-col items-center justify-center gap-2 text-center text-base opacity-50 sm:flex-row sm:text-lg">
+                                <span>
+                                  {outputCheck?.matches
+                                    ? "It prints exactly what you expected. Nice work."
+                                    : result
+                                      ? "No errors to look at. Nice work."
+                                      : "Run your code to see feedback here"}
+                                </span>
+                                <SquareCode className="size-8 sm:size-9" />
+                              </div>
+                            )}
+
+                          {/* The run finished, but has the output been checked yet?
+                              Logic errors don't stop the program, so ask. */}
+                          {ranOk &&
+                            !isTourDemo &&
+                            !outputCheck &&
+                            !isChecking &&
+                            !isLoading && (
+                              <div className="flex flex-1 flex-col items-center justify-center gap-3 text-center">
+                                <p className="text-base opacity-50 sm:text-lg">
+                                  No errors to look at. Nice work.
+                                </p>
+                                <p className="text-sm">
+                                  Some mistakes don&apos;t stop a program. Does
+                                  it print what you expected?
+                                </p>
+                                <button
+                                  type="button"
+                                  className="btn btn-sm btn-outline btn-primary"
+                                  onClick={() => setOutputTab("expected")}
+                                >
+                                  <ListChecks size={16} />
+                                  Check against what I expected
+                                </button>
+                              </div>
+                            )}
 
                           {/* Help is a single leading question. There is no chat: the
                               student reads it, goes back to the code and runs it again. */}
@@ -993,9 +1201,9 @@ function App() {
                                   Give me a hint
                                 </button>
                                 <p className="text-xs text-base-content/60">
-                                  You will get a question that points you
-                                  towards the problem, so you can find the fix
-                                  yourself.
+                                  {isLogicError
+                                    ? "You will get a question about where your output starts to go differently, so you can find the mistake yourself."
+                                    : "You will get a question that points you towards the problem, so you can find the fix yourself."}
                                 </p>
                               </div>
                             )}
@@ -1009,6 +1217,13 @@ function App() {
                                 <Lightbulb size={16} />
                                 HINT 1: A QUESTION TO THINK ABOUT
                               </p>
+                              {hint.category_label && (
+                                <p className="mb-2">
+                                  <span className="badge badge-sm badge-outline">
+                                    Looks like {hint.category_label}
+                                  </span>
+                                </p>
+                              )}
                               <p className="text-base leading-relaxed sm:text-lg">
                                 {hint.question}
                               </p>
@@ -1042,6 +1257,9 @@ function App() {
                               stdin={ranStdin}
                               execution={result}
                               firstQuestion={hint.question}
+                              expected={
+                                isLogicError ? checkedExpected : undefined
+                              }
                               onLookAtLine={focusErrorLine}
                               errorMessage={requestErrorMessage}
                             />

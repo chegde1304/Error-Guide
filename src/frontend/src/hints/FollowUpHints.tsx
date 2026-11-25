@@ -19,6 +19,8 @@ type Props = {
   stdin: string;
   execution: ExecutionResponse;
   firstQuestion: string;
+  // The output the student expected, when the hints are about a logic error.
+  expected?: string;
   onLookAtLine: (line: number) => void;
   errorMessage: (err: unknown, fallback: string) => string;
 };
@@ -30,6 +32,7 @@ export default function FollowUpHints({
   stdin,
   execution,
   firstQuestion,
+  expected,
   onLookAtLine,
   errorMessage,
 }: Props) {
@@ -64,7 +67,10 @@ export default function FollowUpHints({
     setIsLoading(true);
     setError(null);
     try {
-      const response = await getFollowUpHint(code, stdin, execution, turns);
+      const response =
+        expected === undefined
+          ? await getFollowUpHint(code, stdin, execution, turns)
+          : await getFollowUpHint(code, stdin, execution, turns, expected);
       if (!mounted.current) return;
       setSteps((prev) => [...prev, { reply, response }]);
       setDraft("");

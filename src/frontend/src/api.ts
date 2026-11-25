@@ -8,6 +8,7 @@ import type {
   ChatMessageRecord,
   Stage1Hint,
   FollowUpHint,
+  OutputCheck,
   HintTurn,
   ExecutionResponse,
   InsightsResponse,
@@ -46,10 +47,13 @@ export async function executeCode(
 // Gets the stage 1 hint for a run: one leading question that points at the
 // cause of the error without giving the fix. Sends back the code, input and
 // result of that run, so the backend does not have to run the code again.
+// expected: the output the student expected, for a run that finished but
+// printed something else (a logic error).
 export async function getStage1Hint(
   code: string,
   stdin: string,
   execution: ExecutionResponse,
+  expected?: string,
 ): Promise<Stage1Hint> {
   const response = await axios.post<Stage1Hint>(
     `${API_URL}/api/hints/stage1`,
@@ -62,6 +66,7 @@ export async function getStage1Hint(
         exit_code: execution.exit_code,
         timed_out: execution.timed_out,
       },
+      expected,
     },
     // The model call can take several seconds.
     { timeout: 120000 },
@@ -77,6 +82,7 @@ export async function getFollowUpHint(
   stdin: string,
   execution: ExecutionResponse,
   turns: HintTurn[],
+  expected?: string,
 ): Promise<FollowUpHint> {
   const response = await axios.post<FollowUpHint>(
     `${API_URL}/api/hints/followup`,
@@ -90,8 +96,23 @@ export async function getFollowUpHint(
         timed_out: execution.timed_out,
       },
       turns,
+      expected,
     },
     { timeout: 120000 },
+  );
+  return response.data;
+}
+
+// Compares what a finished run printed with what the student expected it to
+// print. No model call and no new run, so it is quick.
+export async function checkOutput(
+  code: string,
+  stdout: string,
+  expected: string,
+): Promise<OutputCheck> {
+  const response = await axios.post<OutputCheck>(
+    `${API_URL}/api/check-output`,
+    { code, stdout, expected },
   );
   return response.data;
 }

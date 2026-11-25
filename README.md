@@ -87,6 +87,15 @@ cd src/frontend && npm ci && npm run dev
   afterwards; a new run clears the hint.
 - The intro tour describes the hint instead of the chat, and its demo shows a
   sample hint.
+- **Logic errors.** When a run finishes without an error, the Output panel
+  gets an **Expected behaviour** tab (`src/hints/ExpectedOutput.tsx`). The
+  student types what they expected the program to print and presses **Check
+  my output**. A match says so; a difference shows in **What happened** (e.g.
+  "Line 1 of the output is "10", but you expected "15"") with **Give me a
+  hint**, which gives a leading question about where the output goes wrong,
+  labelled with the kind of mistake ("Looks like an off-by-one mistake"), and
+  the same follow-ups as for crashes. The expected output is kept, so each new
+  run that finishes is checked against it again.
 
 ## Tests
 
