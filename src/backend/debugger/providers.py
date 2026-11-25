@@ -17,6 +17,7 @@ from __future__ import annotations
 import logging
 import os
 import time
+from functools import lru_cache
 from typing import Any, Protocol, TypeVar
 
 from pydantic import BaseModel, Field
@@ -161,25 +162,33 @@ def _log_gemini_call(name: str, schema: str, seconds: float, response: Any) -> N
 
 
 def default_hint_model() -> HintModel | None:
-    """The model chosen by the environment, or None when its API key is missing."""
-    provider = os.environ.get("DEBUGGER_PROVIDER", "claude").strip().lower()
+    """The model chosen by the environment, or None when its API key is missing.
+
+    The same model object (and so the same HTTP client) is reused for as long as the
+    settings stay the same, so each hint reuses an open connection to the provider
+    instead of setting up a new one (DNS, TCP and TLS) every time."""
+    env = os.environ.get
+    return _model_for(
+        env("DEBUGGER_PROVIDER", "claude").strip().lower(),
+        env("ANTHROPIC_API_KEY"), env("ANTHROPIC_AUTH_TOKEN"), env("DEBUGGER_MODEL", DEFAULT_CLAUDE_MODEL),
+        env("DEBUGGER_EFFORT", "medium"),
+        env("GEMINI_API_KEY") or env("GOOGLE_API_KEY"), env("GEMINI_MODEL", DEFAULT_GEMINI_MODEL),
+    )
+
+
+@lru_cache(maxsize=4)
+def _model_for(provider: str, anthropic_key: str | None, anthropic_token: str | None, claude_model: str,
+               effort: str, gemini_key: str | None, gemini_model: str) -> HintModel | None:
     if provider == "gemini":
-        key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
-        if not key:
+        if not gemini_key:
             return None
         from google import genai
 
-        return GeminiHintModel(
-            genai.Client(api_key=key), os.environ.get("GEMINI_MODEL", DEFAULT_GEMINI_MODEL)
-        )
+        return GeminiHintModel(genai.Client(api_key=gemini_key), gemini_model)
     if provider != "claude":
         raise ValueError(f"Unknown DEBUGGER_PROVIDER {provider!r}; use 'claude' or 'gemini'.")
-    if not (os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN")):
+    if not (anthropic_key or anthropic_token):
         return None
     import anthropic
 
-    return ClaudeHintModel(
-        anthropic.Anthropic(),
-        os.environ.get("DEBUGGER_MODEL", DEFAULT_CLAUDE_MODEL),
-        os.environ.get("DEBUGGER_EFFORT", "medium"),
-    )
+    return ClaudeHintModel(anthropic.Anthropic(), claude_model, effort)

@@ -128,3 +128,12 @@ def test_a_rejected_draft_shows_up_as_a_second_timed_call():
     client = FakeGemini([parsed(draft("On line 2, did you mean isupper?")), parsed(draft(GOOD))])
     hint = generate_stage1_hint(CODE, model=GeminiHintModel(client))
     assert len(hint.internal["model_seconds"]) == 2
+
+
+def test_the_model_and_its_connection_are_reused_until_the_settings_change(clean_env):
+    clean_env.setenv("ANTHROPIC_API_KEY", "sk-test")
+    first = default_hint_model()
+    assert default_hint_model() is first  # same client, so its open connection is reused
+    clean_env.setenv("DEBUGGER_MODEL", "claude-haiku-5-5")
+    second = default_hint_model()
+    assert second is not first and second.name == "claude:claude-haiku-5-5"

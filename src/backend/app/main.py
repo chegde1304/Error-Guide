@@ -23,7 +23,7 @@ import os
 import uuid
 from time import perf_counter
 
-from fastapi import FastAPI, HTTPException
+from fastapi import BackgroundTasks, FastAPI, HTTPException
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
@@ -264,7 +264,7 @@ def _session_uuid(session_id: str | None) -> str:
 
 
 @app.post("/api/hints/stage1", response_model=Stage1Response)
-async def stage1_hint(req: Stage1Request) -> Stage1Response:
+async def stage1_hint(req: Stage1Request, background: BackgroundTasks) -> Stage1Response:
     started = perf_counter()
     # The frontend sends back the run it already has, so the code is not run twice
     # (a second run could also behave differently, e.g. with random numbers).
@@ -282,14 +282,14 @@ async def stage1_hint(req: Stage1Request) -> Stage1Response:
     # Internal analysis (root cause, misconception, giveaways) is for teachers and
     # later stages; it is logged, never sent to the student.
     log.info("stage1 %s", hint.to_dict())
-    hint_done = perf_counter()
+    # Saved after the response is sent, so the student doesn't wait for the database.
     if hint.category:
         label = CATEGORY_LABELS.get(hint.category)
-        await _record_hint(req, 1, hint.question, concept=hint.category,
-                           message=f"Looks like {label}" if label else None)
+        background.add_task(_record_hint, req, 1, hint.question, concept=hint.category,
+                            message=f"Looks like {label}" if label else None)
     else:
-        await _record_hint(req, 1, hint.question, concept=hint.internal.get("concept"))
-    _log_timing("stage1", started, hint_done, hint.internal, hint.source)
+        background.add_task(_record_hint, req, 1, hint.question, concept=hint.internal.get("concept"))
+    _log_timing("stage1", started, hint.internal, hint.source)
     return Stage1Response(
         question=hint.question,
         error_type=hint.error_type,
@@ -321,34 +321,38 @@ async def check_output(req: CheckOutputRequest) -> CheckOutputResponse:
                                expected_line=cmp.expected_line, actual_line=cmp.actual_line, error_id=error_id)
 
 
-def _log_timing(route: str, started: float, hint_done: float, internal: dict, source: str | None) -> None:
+def _log_timing(route: str, started: float, internal: dict, source: str | None) -> None:
     """One line per hint request saying where the wait went: the model calls (more than
-    one when the guardrails rejected a draft), our own checks, and saving it."""
-    now = perf_counter()
+    one when the guardrails rejected a draft) and our own checks. Saving is logged
+    separately, since it happens after the response is sent."""
+    total = perf_counter() - started
     calls = internal.get("model_seconds", [])
     model = sum(calls)
     log.info(
-        "%s timing: %.2f s total = model %.2f s over %d call(s) [%s] + checks %.2f s + saving %.2f s; source %s",
-        route, now - started, model, len(calls), ", ".join(f"{c:.2f}" for c in calls),
-        max(hint_done - started - model, 0), now - hint_done, source,
+        "%s timing: %.2f s total = model %.2f s over %d call(s) [%s] + checks %.2f s; source %s",
+        route, total, model, len(calls), ", ".join(f"{c:.2f}" for c in calls), max(total - model, 0), source,
     )
 
 
 async def _record_hint(req: SavedError, stage: int, text: str, **found) -> None:
-    """Saves a hint the student was shown, for the dashboard. Only logged if it fails."""
+    """Saves a hint the student was shown, for the dashboard. Runs after the response is
+    sent. Only logged if it fails."""
     session_id = _valid_uuid(req.session_id)
     if not (db.database_enabled() and session_id and req.error_id):
         return
+    started = perf_counter()
     try:
         await run_in_threadpool(
             db.record_hint, session_id=session_id, error_id=req.error_id, stage=stage, text=text, **found
         )
     except Exception:
         log.exception("could not save the hint")
+    else:
+        log.info("saved hint stage %d in %.2f s (after the response)", stage, perf_counter() - started)
 
 
 @app.post("/api/hints/followup", response_model=FollowUpResponse)
-async def followup_hint(req: FollowUpRequest) -> FollowUpResponse:
+async def followup_hint(req: FollowUpRequest, background: BackgroundTasks) -> FollowUpResponse:
     """Stage 2: respond to the student's reply with a new question or an answer."""
     started = perf_counter()
     run = RunResult(
@@ -364,10 +368,10 @@ async def followup_hint(req: FollowUpRequest) -> FollowUpResponse:
     if result is None:
         raise HTTPException(422, "This run has no error to give a hint about.")
     log.info("stage2 %s", result.to_dict())
-    hint_done = perf_counter()
-    # Stage 1 was the first question; the follow-up to reply n is stage n + 1.
-    await _record_hint(req, len(turns) + 1, result.text)
-    _log_timing("stage2", started, hint_done, result.internal, result.source)
+    # Stage 1 was the first question; the follow-up to reply n is stage n + 1. Saved after
+    # the response is sent, so the student doesn't wait for the database.
+    background.add_task(_record_hint, req, len(turns) + 1, result.text)
+    _log_timing("stage2", started, result.internal, result.source)
     return FollowUpResponse(
         kind=result.kind,
         text=result.text,

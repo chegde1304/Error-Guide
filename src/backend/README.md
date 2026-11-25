@@ -185,7 +185,7 @@ model call (look for them in the backend's console or container log):
 
 ```
 INFO:     debugger.providers: model call claude:claude-haiku-5-5 HintDraft: 4.31 s, input 1520 tokens (1180 from cache), output 1210 tokens (answer ~140, thinking ~1070), stop end_turn
-INFO:     debugger.api: stage1 timing: 4.62 s total = model 4.31 s over 1 call(s) [4.31] + checks 0.01 s + saving 0.30 s; source model
+INFO:     debugger.api: stage1 timing: 4.33 s total = model 4.31 s over 1 call(s) [4.31] + checks 0.02 s; source model
 ```
 
 * **model** is the time spent waiting for Claude or Gemini. Two calls mean
@@ -193,7 +193,14 @@ INFO:     debugger.api: stage1 timing: 4.62 s total = model 4.31 s over 1 call(s
 * **thinking** is the share of the output tokens the model spent reasoning
   before it wrote the answer (an estimate for Claude: output tokens minus the
   visible answer at about 4 characters a token).
-* **saving** is the database write for the dashboard.
+* **checks** is everything else in the request: reading the error, the
+  guardrails, and building the response.
+
+Saving the hint for the dashboard happens after the response is sent (under
+uvicorn, as in the Docker setup), so the
+student never waits for the database; it logs its own line ("saved hint stage
+1 in 0.42 s (after the response)"). The model's HTTP client is reused between
+requests, so a hint doesn't pay to open a new connection to the provider.
 
 ## Tests and eval
 
