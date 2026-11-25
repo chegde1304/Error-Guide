@@ -4,7 +4,10 @@ Pick one with DEBUGGER_PROVIDER:
 
 * claude (default): Anthropic's Claude, needs ANTHROPIC_API_KEY.
   Model from DEBUGGER_MODEL (default claude-opus-5-5, or claude-haiku-5-5 for
-  a cheaper option), effort from DEBUGGER_EFFORT.
+  a cheaper option), effort from DEBUGGER_EFFORT (low | medium | high),
+  thinking from DEBUGGER_THINKING (on, the default, or off). Lower effort and
+  thinking off are faster but can make the hints worse: compare them with
+  `python -m evals.compare_speed` before changing them.
 * gemini: Google's Gemini API, needs GEMINI_API_KEY. Has a free tier.
   Model from GEMINI_MODEL (default gemini-3.5-flash).
 
@@ -54,10 +57,12 @@ class HintModel(Protocol):
 
 
 class ClaudeHintModel:
-    def __init__(self, client: Any, model: str = DEFAULT_CLAUDE_MODEL, effort: str = "medium"):
+    def __init__(self, client: Any, model: str = DEFAULT_CLAUDE_MODEL, effort: str = "medium",
+                 thinking: bool = True):
         self.client = client
         self.model = model
         self.effort = effort
+        self.thinking = _thinking_config(model, effort, thinking)
         self.name = f"claude:{model}"
 
     def draft(self, code: str, report: ErrorReport, feedback: str | None) -> HintDraft:
@@ -73,7 +78,7 @@ class ClaudeHintModel:
             model=self.model,
             max_tokens=16000,
             **fallback,
-            thinking={"type": "adaptive"},
+            thinking=self.thinking,
             output_config={"effort": self.effort},
             system=[{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
             messages=[{"role": "user", "content": user}],
@@ -87,6 +92,21 @@ class ClaudeHintModel:
         if response.parsed_output is None:
             raise RuntimeError("model returned no structured output")
         return response.parsed_output
+
+
+def _thinking_config(model: str, effort: str, thinking: bool) -> dict[str, str]:
+    """Adaptive thinking, or thinking off where the model allows it. Thinking can't be
+    turned off on Opus 5.5, Fable or Mythos, nor at effort xhigh or max on any model;
+    there it stays on (with a warning). Sonnet 5.5 turns it off with between_tools."""
+    if thinking:
+        return {"type": "adaptive"}
+    if any(m in model for m in ("opus-5-5", "fable", "mythos")) or effort in ("xhigh", "max"):
+        log.warning("DEBUGGER_THINKING=off is not supported for %s at effort %s; thinking stays on",
+                    model, effort)
+        return {"type": "adaptive"}
+    if "sonnet-5-5" in model:
+        return {"type": "between_tools"}
+    return {"type": "disabled"}
 
 
 class GeminiHintModel:
@@ -172,13 +192,14 @@ def default_hint_model() -> HintModel | None:
         env("DEBUGGER_PROVIDER", "claude").strip().lower(),
         env("ANTHROPIC_API_KEY"), env("ANTHROPIC_AUTH_TOKEN"), env("DEBUGGER_MODEL", DEFAULT_CLAUDE_MODEL),
         env("DEBUGGER_EFFORT", "medium"),
+        env("DEBUGGER_THINKING", "on").strip().lower() not in ("off", "0", "false", "no"),
         env("GEMINI_API_KEY") or env("GOOGLE_API_KEY"), env("GEMINI_MODEL", DEFAULT_GEMINI_MODEL),
     )
 
 
 @lru_cache(maxsize=4)
 def _model_for(provider: str, anthropic_key: str | None, anthropic_token: str | None, claude_model: str,
-               effort: str, gemini_key: str | None, gemini_model: str) -> HintModel | None:
+               effort: str, thinking: bool, gemini_key: str | None, gemini_model: str) -> HintModel | None:
     if provider == "gemini":
         if not gemini_key:
             return None
@@ -191,4 +212,4 @@ def _model_for(provider: str, anthropic_key: str | None, anthropic_token: str | 
         return None
     import anthropic
 
-    return ClaudeHintModel(anthropic.Anthropic(), claude_model, effort)
+    return ClaudeHintModel(anthropic.Anthropic(), claude_model, effort, thinking)

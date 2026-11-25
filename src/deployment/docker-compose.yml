@@ -19,6 +19,7 @@ services:
       GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash}
       DEBUGGER_MODEL: ${DEBUGGER_MODEL:-claude-opus-5-5}
       DEBUGGER_EFFORT: ${DEBUGGER_EFFORT:-medium}
+      DEBUGGER_THINKING: ${DEBUGGER_THINKING:-on}
       PISTON_URL: http://piston:2000
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:5173}
       # Saved sessions and the instructor dashboard (Supabase Postgres + Auth).

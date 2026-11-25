@@ -202,6 +202,21 @@ student never waits for the database; it logs its own line ("saved hint stage
 1 in 0.42 s (after the response)"). The model's HTTP client is reused between
 requests, so a hint doesn't pay to open a new connection to the provider.
 
+Most of the wait is the model thinking before it answers. Two settings trade
+some of that thinking for speed: `DEBUGGER_EFFORT` (`low` | `medium` | `high`)
+and `DEBUGGER_THINKING` (`on` | `off`). Both can make the hints worse, so
+compare them on the eval cases first; this times each setting side by side and
+runs the eval's checks on every hint and follow-up:
+
+```bash
+DEBUGGER_MODEL=claude-haiku-5-5 python -m evals.compare_speed                     # medium, low, low:off
+DEBUGGER_MODEL=claude-haiku-5-5 python -m evals.compare_speed --settings medium,low
+```
+
+It prints a table (hints passed, median and slowest seconds, redrafts) and
+writes every question side by side to `evals/speed-<model>.md`. Read those
+before switching: the checks catch leaks, not whether a question still helps.
+
 ## Tests and eval
 
 ```bash
