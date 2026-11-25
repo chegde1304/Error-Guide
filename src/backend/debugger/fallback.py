@@ -75,6 +75,8 @@ def fallback_question(report: ErrorReport) -> str:
                     "and does that step actually hand a value back?")
         return (f"On {line}, what type does each value involved have at that moment, and is each one "
                 "the type you expected?")
+    if et == "ValueError" and report.details.get("empty_call"):
+        return _empty_iterable_question(report, line, 0)
     if et == "ValueError":
         return f"On {line}, what exactly does the value being converted look like, and can it be read as that type?"
     if et == "IndexError":
@@ -151,6 +153,8 @@ def followup_fallback(report: ErrorReport, turn: int) -> str:
     if et == "TypeError" and text:
         return (f"Add a line just before {line} that prints type() of each value used on that line. "
                 "Which type is not the one you expected?")
+    if et == "ValueError" and report.details.get("empty_call"):
+        return _empty_iterable_question(report, line, turn)
     if et == "ValueError":
         return f"Just before {line}, print the value being converted with repr(). What exactly is inside the quotes?"
     if et == "IndexError":
@@ -169,3 +173,21 @@ def followup_fallback(report: ErrorReport, turn: int) -> str:
         return f"Inside the function containing {line}, which line assigns to the variable, and does it come before or after {line}?"
     return (f"Just before {line}, add a print for each variable used on that line. Which printed value is "
             "not what you expected?")
+
+
+def _empty_iterable_question(report: ErrorReport, line: str, turn: int) -> str:
+    """max()/min() got nothing, often because a generator was already used up."""
+    d = report.details
+    fn, name, used = d["empty_call"], d.get("empty_name"), d.get("used_up_on")
+    if not name:
+        return f"Just before {line}, print what you give to {fn}(). What's in it at that moment?"
+    if not used:
+        return f"On {line}, {fn}() finds nothing in {name}. What does {name} contain just before that line runs?"
+    if turn == 0:
+        return (f"On {line}, {fn}() finds nothing in {name}. What do you think {name} still contains after "
+                f"line {used} has already gone through it?")
+    if turn == 1:
+        return (f"Try putting print(sum({name})) twice in a row straight after line {d['one_pass_line']}. "
+                "Do both lines print the same number?")
+    return (f"Look at how {name} is made on line {d['one_pass_line']}. Is it a list that keeps its values, "
+            "or something that hands them out one at a time?")

@@ -34,6 +34,7 @@ def check_question(
     giveaways: set[str],
     code: str,
     student_line_text: str | None = None,
+    max_words: int = MAX_WORDS,
 ) -> list[str]:
     """Return a list of problems. An empty list means the question passes."""
     problems: list[str] = []
@@ -44,8 +45,8 @@ def check_question(
     if q.count("?") != 1 or not q.endswith("?"):
         problems.append("It must contain exactly one question, ending with a single question mark.")
     words = len(q.split())
-    if words > MAX_WORDS:
-        problems.append(f"It is {words} words long; keep it to {MAX_WORDS - 5} words or fewer.")
+    if words > max_words:
+        problems.append(f"It is {words} words long; keep it to {max_words - 5} words or fewer.")
     if "`" in q or "```" in q or re.search(r"(\*\*|__|^#)", q):
         problems.append("It contains Markdown or backticks; write plain text.")
     if "\n" in q:
@@ -89,7 +90,8 @@ def _is_anchored(question: str, code: str) -> bool:
     return bool((code_idents & q_idents) - common_words)
 
 
-MAX_ANSWER_WORDS = 65
+MAX_ANSWER_WORDS = 80
+MAX_FOLLOWUP_QUESTION_WORDS = 60
 
 # An answer may confirm and explain, but must still leave the change to the student.
 _ANSWER_BANNED = [
@@ -146,9 +148,28 @@ def _giveaway_problems(text: str, giveaways: set[str], allowed_words: set[str]) 
     return problems
 
 
-def repeats_earlier_question(question: str, earlier: list[str], threshold: float = 0.85) -> bool:
-    """True when the question is (nearly) the same as one already asked."""
+_STOP = {
+    "the", "and", "you", "your", "are", "this", "that", "what", "does", "with", "line", "have", "has",
+    "there", "when", "which", "into", "from", "then", "than", "about", "after", "before", "just", "look",
+    "think", "would", "could", "still", "each", "they", "them", "it's", "you're", "let's", "okay", "right",
+}
+
+
+def _content_words(text: str) -> set[str]:
+    return {w for w in re.findall(r"[a-z_][a-z0-9_']+", text.lower()) if len(w) >= 4 and w not in _STOP}
+
+
+def repeats_earlier_question(question: str, earlier: list[str], threshold: float = 0.8) -> bool:
+    """True when the question is the same as, or a light rewording of, one already asked:
+    nearly the same text, or mostly the same content words."""
     from difflib import SequenceMatcher
 
     q = question.strip().lower()
-    return any(SequenceMatcher(None, q, e.strip().lower()).ratio() >= threshold for e in earlier)
+    words = _content_words(question)
+    for e in earlier:
+        if SequenceMatcher(None, q, e.strip().lower()).ratio() >= threshold:
+            return True
+        other = _content_words(e)
+        if words and other and len(words & other) / len(words | other) >= 0.6:
+            return True
+    return False

@@ -220,6 +220,11 @@ RULES: list[Rule] = [
         f"take {m['want']}.",
     )),
     # ---- ValueError ----
+    _r("ValueError", r"^(?P<f>max|min)\(\) (?:iterable argument is empty|arg is an empty sequence)")(lambda m, at: (
+        f"{m['f']}() was given nothing to look at",
+        f"{at} you call {m['f']}() on something that has no values in it at that moment, so there is no "
+        f"{'biggest' if m['f'] == 'max' else 'smallest'} value for it to give back.",
+    )),
     _r("ValueError", r"^invalid literal for int\(\) with base 10: (?P<v>.+)")(lambda m, at: (
         f"int() couldn't turn {m['v']} into a whole number",
         f"{at} you give int() the text {m['v']}. int() can only turn text into a number when the "

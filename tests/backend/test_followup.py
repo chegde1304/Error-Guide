@@ -53,7 +53,7 @@ def test_student_who_found_it_gets_an_answer():
     assert result.assessment == "found_it" and result.text == FOUND
     user = client.calls[0]["messages"][0]["content"]
     assert "<student_reply>\nisvowel isnt a real string method\n</student_reply>" in user
-    assert "follow-up tutor" in client.calls[0]["system"][0]["text"]
+    assert "sitting next to a student" in client.calls[0]["system"][0]["text"]
 
 
 def test_partly_right_student_gets_a_narrower_question():
@@ -107,7 +107,7 @@ def test_model_failure_falls_back_to_a_more_concrete_question():
 
 def test_fallback_recognises_a_reply_that_names_the_fix():
     result, _ = follow(TRUE, [("On line 1 where is true created?", "should it be True")], [RuntimeError("boom")], stdin="")
-    assert result.kind == "answer" and result.final and result.text.startswith("Yes, that's it.")
+    assert result.kind == "answer" and result.final and result.text.startswith("Yes, you've got it.")
 
 
 def test_fallback_answers_on_the_last_turn():
@@ -119,3 +119,43 @@ def test_fallback_answers_on_the_last_turn():
 def test_no_error_gives_nothing():
     client = FakeClient([])
     assert followup_for_run(run('print("ok")\n'), [(Q1, "x")], model=ClaudeHintModel(client)) is None
+
+
+GEN = 'squares = (x * x for x in range(5))\n\nprint("Sum:", sum(squares))\nprint("Max:", max(squares))\n'
+
+
+def test_used_up_generator_is_explained_to_the_model_and_the_student():
+    from debugger.analysis import analyse
+    from debugger.explain import explain
+
+    report = analyse(run(GEN, ""))
+    facts = " ".join(report.facts)
+    assert "created on line 1 as a generator" in facts and "Line 3 already went through" in facts
+    assert {"list(", "square brackets"} <= report.giveaways
+    assert explain(report).title == "max() was given nothing to look at"
+
+
+def test_follow_ups_escalate_instead_of_repeating():
+    q1 = "On line 4, max() finds nothing in squares. What do you think squares still contains after line 3 has gone through it?"
+    first, _ = follow(GEN, [(q1, "idk")], [RuntimeError("down")], stdin="")
+    second, _ = follow(GEN, [(q1, "idk"), (first.text, "no clue")], [RuntimeError("down")], stdin="")
+    assert "print(sum(squares)) twice" in first.text
+    assert "line 1" in second.text and second.text != first.text
+
+
+def test_reworded_repeat_is_rejected_and_the_prompt_lists_what_was_said():
+    q1 = "On line 4, max() finds nothing in squares. What does squares contain after line 3 uses it?"
+    asked = "Okay. On line 4, max() finds nothing in squares. What does squares still contain after line 3 used it?"
+    better = "Fair enough. Try putting print(sum(squares)) twice in a row right after line 1. Do both lines print the same number?"
+    turns = [(q1, "it has numbers"), (asked, "still numbers?")]
+    result, client = follow(GEN, turns, [draft("wrong_idea", "question", asked, giveaways=(), cause_line=1),
+                                         draft("wrong_idea", "question", better, giveaways=(), cause_line=1)], stdin="")
+    assert result.text == better and result.internal["attempts"] == 2
+    user = client.calls[0]["messages"][0]["content"]
+    assert "<already_said>" in user and asked in user
+    assert "follow-up 2 of at most 3" in user
+
+
+def test_rule_based_follow_up_sounds_like_a_person():
+    result, _ = follow(ISVOWEL, [(Q1, "no idea")], [RuntimeError("boom")])
+    assert result.text.startswith("Thanks, that helps.")

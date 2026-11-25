@@ -68,6 +68,15 @@ branches:
 | `wrong_idea` | "the word variable is empty" | **Question** from a different angle that tests their idea against the evidence |
 | `unsure` / `off_topic` | "idk", "just tell me" | **Question** that is a smaller, more concrete step (one word, one value to print) |
 
+The prompt (`FOLLOWUP_SYSTEM_PROMPT`) asks for the voice of a warm tutor sitting
+next to the student: respond to what they actually said, in their words, with
+contractions and honest, specific encouragement, reassure them when they're
+stuck or frustrated, and never open two messages the same way. It includes
+robotic-vs-human examples. Each follow-up escalates (1: point more precisely,
+2: a small experiment to run, last: the answer), and the user message lists
+what was already said so the model doesn't circle back; reworded repeats are
+also caught by `repeats_earlier_question`.
+
 The student can reply to each follow-up question. After 3 follow-up questions
 (`MAX_FOLLOWUP_QUESTIONS`) the tool answers whatever the reply, so nobody goes
 round in circles; that last answer may name the fix, but still not as code.

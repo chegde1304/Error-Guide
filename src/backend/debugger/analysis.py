@@ -44,6 +44,7 @@ class ErrorReport:
     call_chain: list[int] = field(default_factory=list)  # student-code lines, outermost first
     facts: list[str] = field(default_factory=list)       # verified statements for the model
     giveaways: set[str] = field(default_factory=set)     # strings a stage 1 hint must not contain
+    details: dict = field(default_factory=dict)          # structured findings for the rule-based hints
     traceback: str = ""
     code: str = ""
 
@@ -142,6 +143,8 @@ def _add_facts(code: str, report: ErrorReport) -> None:
         _facts_name(code, msg, report)
     elif etype in ("ModuleNotFoundError", "ImportError"):
         _facts_import(code, msg, report)
+    elif etype == "ValueError" and _EMPTY_ITERABLE_RE.match(msg):
+        _facts_empty_iterable(code, msg, report)
     elif etype == "EOFError":
         report.facts.append(
             "The program called input() but there was no more input to read. Either no input was "
@@ -190,6 +193,76 @@ def _facts_attribute(msg: str, report: ErrorReport) -> None:
         report.facts.append(
             f"Verified: the module '{m.group('mod')}' has nothing called '{m.group('attr')}'."
         )
+
+
+_EMPTY_ITERABLE_RE = re.compile(
+    r"^(?P<fn>max|min)\(\) (?:iterable argument is empty|arg is an empty sequence)"
+)
+# Calls that give back a one-pass iterator rather than a list.
+_ONE_PASS_CALLS = {"map", "filter", "zip", "iter", "reversed", "enumerate", "open"}
+# Ways a later line can use up an iterator.
+_CONSUMERS = {"sum", "list", "tuple", "set", "sorted", "max", "min", "len", "any", "all", "dict", "next"}
+
+
+def _facts_empty_iterable(code: str, msg: str, report: ErrorReport) -> None:
+    """max()/min() got nothing. The classic first-year cause: the value is a generator
+    (or map/filter/zip...) that an earlier line already went through."""
+    fn = _EMPTY_ITERABLE_RE.match(msg).group("fn")
+    report.details["empty_call"] = fn
+    report.facts.append(f"{fn}() was given something that had no values in it when line {report.line} ran.")
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return
+    # The argument of max()/min() on the failing line, if it is a plain name.
+    name = None
+    for node in ast.walk(tree):
+        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == fn
+                and node.lineno == report.line and node.args and isinstance(node.args[0], ast.Name)):
+            name = node.args[0].id
+            break
+    if not name:
+        return
+    report.details["empty_name"] = name
+    made = None
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == name for t in node.targets):
+            if node.lineno < (report.line or 0):
+                made = node
+    if made is None:
+        return
+    value = made.value
+    one_pass = isinstance(value, ast.GeneratorExp) or (
+        isinstance(value, ast.Call) and isinstance(value.func, ast.Name) and value.func.id in _ONE_PASS_CALLS
+    )
+    if not one_pass:
+        return
+    kind = "a generator expression (round brackets)" if isinstance(value, ast.GeneratorExp) else \
+        f"the result of {value.func.id}(), which is a one-pass iterator"
+    report.details.update(one_pass_line=made.lineno, one_pass_generator=isinstance(value, ast.GeneratorExp))
+    report.facts.append(
+        f"'{name}' is created on line {made.lineno} as {kind}. It is not a list: it produces its values "
+        "one at a time and can only be gone through once. After that it is empty."
+    )
+    # Earlier lines that already went through it.
+    used = sorted({
+        node.lineno for node in ast.walk(tree)
+        if made.lineno < getattr(node, "lineno", 0) < (report.line or 0) and (
+            (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in _CONSUMERS
+             and any(isinstance(a, ast.Name) and a.id == name for a in node.args))
+            or (isinstance(node, (ast.For, ast.comprehension)) and isinstance(node.iter, ast.Name)
+                and node.iter.id == name)
+        )
+    })
+    if used:
+        report.details["used_up_on"] = used[0]
+        report.facts.append(
+            f"Line {used[0]} already went through every value of '{name}', so by line {report.line} it is "
+            f"empty, which is why {fn}() has nothing to look at. The cause is on line {made.lineno}, "
+            "where it is created, not on the line where Python stopped."
+        )
+    # The fix (make it a list) is the answer; the concept (one pass only) is fair to ask about.
+    report.giveaways.update({"list comprehension", "square brackets", "list("})
 
 
 _NO_MODULE_RE = re.compile(r"^No module named '(?P<mod>[\w.]+)'")

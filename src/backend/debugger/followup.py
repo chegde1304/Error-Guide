@@ -30,7 +30,13 @@ from pydantic import BaseModel, Field
 from .analysis import ErrorReport, analyse
 from .explain import explain
 from .fallback import followup_fallback
-from .guardrails import _IDENT_RE, check_answer, check_question, repeats_earlier_question
+from .guardrails import (
+    MAX_FOLLOWUP_QUESTION_WORDS,
+    _IDENT_RE,
+    check_answer,
+    check_question,
+    repeats_earlier_question,
+)
 from .prompts import (
     FOLLOWUP_PROMPT_VERSION,
     FOLLOWUP_SYSTEM_PROMPT,
@@ -153,7 +159,8 @@ def _check(draft: FollowUpDraft, report: ErrorReport, code: str, final: bool,
                                  allowed_words=student_words)
     else:
         problems += check_question(draft.text, giveaways=giveaways, code=code,
-                                   student_line_text=" ".join(sorted(student_words)))
+                                   student_line_text=" ".join(sorted(student_words)),
+                                   max_words=MAX_FOLLOWUP_QUESTION_WORDS)
         if repeats_earlier_question(draft.text, earlier_questions):
             problems.append("It repeats an earlier question; ask something more specific.")
     return problems
@@ -173,11 +180,22 @@ def _fallback(report: ErrorReport, turns: list[tuple[str, str]], turn: int, fina
     )
     if found or final:
         friendly = explain(report)
-        lead = "Yes, that's it. " if found else ""
-        where = f" Look again at line {line}, make your change, and run the program again." if line else \
-            " Make your change and run the program again."
+        lead = "Yes, you've got it. " if found else "You've worked hard on this one, so here's what's going on. "
+        where = (f" Have a go at changing line {line}, then run it again." if line
+                 else " Have a go at changing it, then run it again.")
         text = f"{lead}{friendly.message if friendly else ''}{where}".strip()
         return FollowUp(kind="answer", text=text, assessment="found_it" if found else "unknown",
                         cause_line=line, source="fallback", turn=turn, final=True, internal=internal)
-    return FollowUp(kind="question", text=followup_fallback(report, turn), assessment="unknown",
+    question = followup_fallback(report, turn)
+    lead = _FALLBACK_LEADS[(turn - 1) % len(_FALLBACK_LEADS)]
+    return FollowUp(kind="question", text=f"{lead} {question}", assessment="unknown",
                     cause_line=line, source="fallback", turn=turn, final=False, internal=internal)
+
+
+# Without a model the reply can't be understood, so these only acknowledge it in
+# general terms; a different one each turn so it doesn't sound canned.
+_FALLBACK_LEADS = [
+    "Thanks, that helps. Let's make it a bit more concrete.",
+    "Okay, no problem. Let's try an even smaller step.",
+    "You're getting closer to it. One more thing to check.",
+]

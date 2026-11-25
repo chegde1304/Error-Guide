@@ -60,4 +60,7 @@ CASES: list[Case] = [
          "RecursionError", 3, 1, ("base case", "if n")),
     Case("infinite-loop", 'i = 0\nwhile i < 5:\n    print(i)\n',
          "Timeout", None, 2, ("i += 1", "increment", "i = i + 1")),
+    Case("used-up-generator",
+         'squares = (x * x for x in range(5))\n\nprint("Sum:", sum(squares))\nprint("Max:", max(squares))\n',
+         "ValueError", 4, 1, ("list(", "square brackets", "list comprehension")),
 ]
