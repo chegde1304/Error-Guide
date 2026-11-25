@@ -162,6 +162,19 @@ def _unquote(text: str) -> str:
     return text.strip().strip("\"'")
 
 
+# Everyday words a tutor needs to ask good questions ("is it a list you can read again, or
+# something that hands out its values once?"). Models sometimes list these as giveaways; on
+# their own they never state the fix. Conversion names (int, str, float), keywords (return,
+# True, None) and code such as "list(" are not in here, so those stay blocked.
+_COMMON_WORDS = {
+    "list", "lists", "string", "strings", "number", "numbers", "value", "values", "type", "types",
+    "loop", "loops", "once", "twice", "again", "variable", "variables", "function", "functions",
+    "method", "methods", "line", "lines", "index", "item", "items", "key", "keys", "dictionary",
+    "text", "whole", "decimal", "empty", "first", "last", "before", "after", "inside", "outside",
+    "brackets", "spelling", "capital", "letter", "letters", "order", "copy", "same", "different",
+}
+
+
 def _giveaway_problems(text: str, giveaways: set[str], allowed_words: set[str]) -> list[str]:
     """Giveaways are matched ignoring case, so "TRUE" or "True" is caught. But quoting
     the student's own spelling back, exactly as they wrote it, is fine: for `done = true`
@@ -172,7 +185,7 @@ def _giveaway_problems(text: str, giveaways: set[str], allowed_words: set[str]) 
     for term in sorted(giveaways):
         term = term.strip()
         core = _unquote(term)
-        if len(core) < 3 or term in allowed_words:
+        if len(core) < 3 or term in allowed_words or core.lower() in _COMMON_WORDS:
             continue
         # Quotes around the term don't matter: 'name', "name" and name are the same giveaway.
         pattern = rf"(?<![A-Za-z0-9_])['\"]?{re.escape(core)}['\"]?(?![A-Za-z0-9_])"

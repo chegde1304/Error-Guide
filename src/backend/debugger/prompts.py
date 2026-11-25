@@ -52,7 +52,7 @@ Fill in the structured fields:
 - misconception: the wrong belief the student most likely holds, in a short phrase.
 - cause_line: the line number the student should look at.
 - concept: a short lowercase tag for the concept involved, e.g. "string methods", "type conversion", "variable scope", "off-by-one indexing", "return values", "indentation".
-- giveaways: the specific words or identifiers that would give the fix away if they appeared in the question (the correct method or variable name, the missing keyword, the right value). These are checked against your question automatically, so be thorough.
+- giveaways: the specific words or identifiers that would give the fix away if they appeared in the question (the correct method or variable name, the missing keyword, the right value). These are checked against your question automatically, so be thorough. List names and code, not everyday words: "list", "loop", "once" or "value" are fine to say and are ignored here.
 - question: the stage 1 question, following every rule above.
 </output>
 """
@@ -162,7 +162,7 @@ Fill in the structured fields:
 - assessment_reason: one sentence on why, for teachers. The student never sees this.
 - root_cause: one sentence, for teachers. The student never sees this.
 - cause_line: the line number the student should look at.
-- giveaways: the words or identifiers that would give the fix away (the correct method or variable name, the missing keyword, the right value). They are checked against your response automatically, except words the student already wrote.
+- giveaways: the words or identifiers that would give the fix away (the correct method or variable name, the missing keyword, the right value). They are checked against your response automatically, except words the student already wrote. List names and code, not everyday words: "list", "loop", "once" or "value" are fine to say and are ignored here.
 - response_type: "answer" or "question", following what_to_write.
 - text: what the student sees, in the voice described above.
 </output>

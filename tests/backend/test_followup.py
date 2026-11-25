@@ -213,3 +213,24 @@ def test_visible_did_you_mean_would_be_allowed():
     code = "import math\nprint(math.sqroot(16))\n"
     shown = "AttributeError: module 'math' has no attribute 'sqroot'. Did you mean: 'sqrt'?"
     assert check_question(q, giveaways={"sqrt"}, code=code, visible_text=shown) == []
+
+
+def test_contrasting_list_question_is_not_a_giveaway():
+    # From the log: rejected for "list" and "once", which the model had listed as giveaways.
+    # Asking "a list you can read again, or something that hands out values one at a time?" is
+    # exactly what a tutor would ask; it doesn't state the fix.
+    hint = ("That's okay, this one is easy to miss. Look at line 1 and the round brackets around the expression, "
+            "and think about whether that makes squares a list you can read again or something that hands out "
+            "its values one at a time. What happens to those values once sum() has taken them all?")
+    result, _ = follow(GEN, [("On line 4, what does squares contain after line 3?", "i dont know")],
+                       [draft("unsure", "question", hint, giveaways=("list", "once", "list(", "square brackets"),
+                              cause_line=1)], stdin="")
+    assert result.source == "model" and result.text == hint
+
+
+def test_the_fix_itself_is_still_blocked_in_a_generator_hint():
+    from debugger.guardrails import check_question
+
+    for leak in ["On line 1, what if you wrapped it in list( ) so squares keeps its values?",
+                 "On line 1, would square brackets instead of round ones keep the values?"]:
+        assert check_question(leak, giveaways={"list", "list(", "square brackets"}, code=GEN, max_words=60)
