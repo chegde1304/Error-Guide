@@ -110,3 +110,22 @@ def test_suggesting_an_experiment_is_allowed_but_suggesting_the_change_is_not(q,
 def test_one_question_may_be_followed_by_one_short_sentence(q, ok):
     problems = check_question(q, giveaways={"isupper"}, code=CODE, student_line_text="if word.isvowel():")
     assert (problems == []) == ok, problems
+
+
+KEY_CODE = 'student = {"name": "Ana", "age": 19}\nprint(student["Name"])\n'
+KEY_LINE = 'print(student["Name"])'
+
+
+@pytest.mark.parametrize("giveaway", ['"name"', "'name'", "name"])
+def test_quoting_the_students_own_wrong_key_is_allowed(giveaway):
+    # The student looked up "Name" but the key is "name". Quoting their own "Name" back is
+    # fine (both of these were wrongly rejected); saying the right key is not.
+    for q in [
+        'On line 2 you look up "Name" in student. Compare that spelling with the keys you typed on line 1, '
+        "character by character. Are they exactly the same?",
+        'On line 2 you look up the key "Name" in student. Compare that exact spelling, letter by letter, with '
+        "the keys you used when you created student on line 1. Do they match?",
+    ]:
+        assert check_question(q, giveaways={giveaway}, code=KEY_CODE, student_line_text=KEY_LINE) == []
+    leak = 'On line 2 you look up "Name". Is the key on line 1 actually "name"?'
+    assert check_question(leak, giveaways={giveaway}, code=KEY_CODE, student_line_text=KEY_LINE)

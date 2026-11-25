@@ -77,18 +77,7 @@ def check_question(
             )
 
     # Words the student already wrote on the failing line are fair to quote back.
-    student_tokens = set(_IDENT_RE.findall(student_line_text or ""))
-    for term in sorted(giveaways):
-        term = term.strip()
-        if len(term) < 3 or term in student_tokens:
-            continue
-        # Case-insensitive, so "TRUE" or "True" is caught, but quoting the student's own
-        # spelling back is fine: for `done = true` the giveaway is True, and the question
-        # has to be able to say "true".
-        for match in re.finditer(rf"(?<![A-Za-z0-9_]){re.escape(term)}(?![A-Za-z0-9_])", q, flags=re.IGNORECASE):
-            if match.group(0) not in student_tokens:
-                problems.append(f"It mentions '{term}', which gives the answer away.")
-                break
+    problems += _giveaway_problems(q, giveaways, student_words(student_line_text or ""))
 
     if not _is_anchored(q, code):
         problems.append(
@@ -152,14 +141,35 @@ def check_answer(
     return problems
 
 
+_STRING_RE = re.compile(r"""(['"])(.*?)\1""")
+
+
+def student_words(text: str) -> set[str]:
+    """Identifiers and the contents of string literals the student wrote, e.g. for
+    `print(student["Name"])`: {"print", "student", "Name"}."""
+    return set(_IDENT_RE.findall(text)) | {m.group(2) for m in _STRING_RE.finditer(text) if m.group(2)}
+
+
+def _unquote(text: str) -> str:
+    return text.strip().strip("\"'")
+
+
 def _giveaway_problems(text: str, giveaways: set[str], allowed_words: set[str]) -> list[str]:
+    """Giveaways are matched ignoring case, so "TRUE" or "True" is caught. But quoting
+    the student's own spelling back, exactly as they wrote it, is fine: for `done = true`
+    the giveaway is True and the hint must be able to say "true"; for student["Name"]
+    the giveaway is "name" and the hint must be able to say "Name"."""
+    allowed = {_unquote(w) for w in allowed_words}
     problems = []
     for term in sorted(giveaways):
         term = term.strip()
-        if len(term) < 3:
+        core = _unquote(term)
+        if len(core) < 3 or term in allowed_words:
             continue
-        for match in re.finditer(rf"(?<![A-Za-z0-9_]){re.escape(term)}(?![A-Za-z0-9_])", text, flags=re.IGNORECASE):
-            if match.group(0) not in allowed_words:
+        # Quotes around the term don't matter: 'name', "name" and name are the same giveaway.
+        pattern = rf"(?<![A-Za-z0-9_])['\"]?{re.escape(core)}['\"]?(?![A-Za-z0-9_])"
+        for match in re.finditer(pattern, text, flags=re.IGNORECASE):
+            if _unquote(match.group(0)) not in allowed:
                 problems.append(f"It mentions '{term}', which gives the answer away.")
                 break
     return problems
