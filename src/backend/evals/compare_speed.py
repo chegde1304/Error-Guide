@@ -43,6 +43,9 @@ from debugger.runner import run_student_code
 from evals import cases as error_cases
 from evals import logic_cases
 
+from dotenv import load_dotenv
+load_dotenv(Path(__file__).resolve().parents[2] / "deployment" / ".env")
+
 REPLY = "I'm not sure"
 
 

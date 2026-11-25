@@ -95,3 +95,18 @@ def test_overflow_fallback_questions_pass_the_checks():
 def test_suggesting_an_experiment_is_allowed_but_suggesting_the_change_is_not(q, ok):
     problems = check_question(q, giveaways=set(), code="x = 10.0\nprint(x ** 1000)\n", max_words=60)
     assert (problems == []) == ok, problems
+
+
+@pytest.mark.parametrize("q, ok", [
+    # One question followed by one short pointer: accepted (this was wrongly rejected).
+    ("On line 3 you call word.isvowel(). Is isvowel one of the methods that Python strings actually have? "
+     "You can check the documentation or run dir(str) to see the list.", True),
+    ("On line 2 you call isvowel(). Is isvowel a string method?", True),
+    # No question, two questions, or a long tail after the question: rejected.
+    ("On line 2 you call isvowel(). Check whether strings have it.", False),
+    ("On line 2 you call isvowel(). Is it a string method? Which methods do strings have?", False),
+    ("On line 2, is isvowel a string method? Look it up. Then run dir(str). Then compare the names.", False),
+])
+def test_one_question_may_be_followed_by_one_short_sentence(q, ok):
+    problems = check_question(q, giveaways={"isupper"}, code=CODE, student_line_text="if word.isvowel():")
+    assert (problems == []) == ok, problems

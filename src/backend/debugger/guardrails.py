@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 
 MAX_WORDS = 45
+MAX_WORDS_AFTER_QUESTION = 20
 
 # Phrases that turn a leading question into an instruction or a reveal.
 _BANNED_PHRASES = [
@@ -48,8 +49,16 @@ def check_question(
     if not q:
         return ["The question is empty."]
 
-    if q.count("?") != 1 or not q.endswith("?"):
-        problems.append("It must contain exactly one question, ending with a single question mark.")
+    if q.count("?") != 1:
+        problems.append("It must contain exactly one question (one question mark).")
+    else:
+        # One short pointer after the question is fine ("You can run dir(str) to see the
+        # list."); a second paragraph of explanation is not.
+        after = q.split("?", 1)[1].strip()
+        if len(after.split()) > MAX_WORDS_AFTER_QUESTION or len(re.findall(r"[.!](?:\s|$)", after)) > 1:
+            problems.append(
+                "After the question, add at most one short sentence (or nothing); end soon after the question."
+            )
     words = len(q.split())
     if words > max_words:
         problems.append(f"It is {words} words long; keep it to {max_words - 5} words or fewer.")
