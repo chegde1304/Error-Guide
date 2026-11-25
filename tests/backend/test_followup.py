@@ -156,6 +156,23 @@ def test_reworded_repeat_is_rejected_and_the_prompt_lists_what_was_said():
     assert "follow-up 2 of at most 3" in user
 
 
-def test_rule_based_follow_up_sounds_like_a_person():
-    result, _ = follow(ISVOWEL, [(Q1, "no idea")], [RuntimeError("boom")])
-    assert result.text.startswith("Thanks, that helps.")
+@pytest.mark.parametrize("reply, opening", [
+    ("i dont know", "That's okay"),
+    ("just tell me the answer", "I'd rather help you spot it yourself"),
+    ("maybe word is empty", "Okay, let's look at it from a slightly different angle."),
+])
+def test_rule_based_follow_up_reacts_to_the_kind_of_reply(reply, opening):
+    result, _ = follow(ISVOWEL, [(Q1, reply)], [RuntimeError("boom")])
+    assert result.text.startswith(opening)
+    # It can't understand the reply, so it never claims the reply helped or was close.
+    for claim in ("Thanks", "that helps", "closer", "Nearly"):
+        assert claim not in result.text
+
+
+def test_overflow_follow_up_quotes_the_power_operator():
+    # ** used to be mistaken for Markdown, so every model question quoting x ** 1000 was rejected.
+    code = "x = 10.0\nprint(x ** 1000)\n"
+    q = "That's okay. On line 2 you work out x ** 1000. Is there a biggest number a decimal like 10.0 can hold?"
+    result, _ = follow(code, [("On line 2, how big is x ** 1000?", "i dont know")],
+                       [draft("unsure", "question", q, giveaways=(), cause_line=2)], stdin="")
+    assert result.source == "model" and result.text == q

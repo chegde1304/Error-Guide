@@ -187,15 +187,40 @@ def _fallback(report: ErrorReport, turns: list[tuple[str, str]], turn: int, fina
         return FollowUp(kind="answer", text=text, assessment="found_it" if found else "unknown",
                         cause_line=line, source="fallback", turn=turn, final=True, internal=internal)
     question = followup_fallback(report, turn)
-    lead = _FALLBACK_LEADS[(turn - 1) % len(_FALLBACK_LEADS)]
-    return FollowUp(kind="question", text=f"{lead} {question}", assessment="unknown",
+    return FollowUp(kind="question", text=f"{_fallback_lead(reply, turn)} {question}", assessment="unknown",
                     cause_line=line, source="fallback", turn=turn, final=False, internal=internal)
 
 
-# Without a model the reply can't be understood, so these only acknowledge it in
-# general terms; a different one each turn so it doesn't sound canned.
-_FALLBACK_LEADS = [
-    "Thanks, that helps. Let's make it a bit more concrete.",
-    "Okay, no problem. Let's try an even smaller step.",
-    "You're getting closer to it. One more thing to check.",
+# Without a model the reply can't be understood, so the opening only reacts to the
+# kind of reply that is easy to spot, and otherwise stays neutral. It never claims
+# the reply helped or was close, since it can't know that.
+_UNSURE_RE = re.compile(
+    r"\b(i ?d(?:on'?t|unno)|idk|dunno|no idea|not sure|unsure|no clue|confused|lost|help|"
+    r"don'?t (?:know|get it|understand))\b|^\W*\?+\W*$",
+    re.IGNORECASE,
+)
+_ASKS_FOR_ANSWER_RE = re.compile(
+    r"\b(just )?(tell|give|show) me\b|\bwhat(?:'s| is) the (answer|fix)\b", re.IGNORECASE
+)
+_UNSURE_LEADS = [
+    "That's okay, this one catches a lot of people out. Let's take a smaller step.",
+    "No worries, let's make it even smaller.",
 ]
+_ANSWER_LEADS = [
+    "I'd rather help you spot it yourself, because it'll stick better. Let's take a small step.",
+    "I know it's frustrating. Let's try one small thing first.",
+]
+_NEUTRAL_LEADS = [
+    "Okay, let's look at it from a slightly different angle.",
+    "Alright, let's narrow it down a bit more.",
+]
+
+
+def _fallback_lead(reply: str, turn: int) -> str:
+    if _ASKS_FOR_ANSWER_RE.search(reply):
+        leads = _ANSWER_LEADS
+    elif _UNSURE_RE.search(reply) or len(reply.split()) <= 2:
+        leads = _UNSURE_LEADS
+    else:
+        leads = _NEUTRAL_LEADS
+    return leads[(turn - 1) % len(leads)]
