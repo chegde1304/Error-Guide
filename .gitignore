@@ -41,3 +41,6 @@ target/
 # Coverage working data (the reports in tests/coverage/ are kept)
 .coverage
 .coverage.*
+
+# Patches
+*.patch

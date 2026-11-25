@@ -6,6 +6,11 @@ Routes:
   POST /api/hints/stage1   one leading question for the error in that run
   POST /api/hints/followup stage 2: respond to the student's reply to a hint
   POST /api/check-output   compare a finished run's output with what the student expected
+  /api/student/...         saved sessions (app/student_sessions.py), needs a student login
+
+With DATABASE_URL set (the Supabase Postgres connection string), every run is
+saved for the instructor dashboard, as in the team's version. Without it
+nothing is saved and the routes that need the database answer 503.
 
 Run locally:  uvicorn app.main:app --reload --port 8000
 """
@@ -14,12 +19,15 @@ from __future__ import annotations
 
 import logging
 import os
+import uuid
 
 from fastapi import FastAPI, HTTPException
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
+from app import db
+from app.student_sessions import router as student_sessions_router
 from debugger.analysis import analyse
 from debugger.explain import explain
 from debugger.followup import followup_for_run
@@ -46,9 +54,10 @@ app.add_middleware(
         for o in os.environ.get("ALLOWED_ORIGINS", "http://localhost:5173").split(",")
         if o.strip()
     ],
-    allow_methods=["GET", "POST"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
     allow_headers=["Content-Type", "Authorization"],
 )
+app.include_router(student_sessions_router)
 
 
 # ---- Schemas (mirrored in frontend/src/types.ts) ---------------------------------
@@ -71,7 +80,7 @@ class ExecutionResponse(BaseModel):
     status: str | None
     timed_out: bool
     error: ExecutionError | None
-    error_id: int | None = None  # kept for the frontend's type; there is no database
+    error_id: int | None = None  # the error_logs row for this run's error, when saved
 
 
 class ExecuteRequest(BaseModel):
@@ -181,7 +190,7 @@ async def execute(req: ExecuteRequest) -> ExecutionResponse:
             friendly_message=friendly.message,
         )
     status = "TO" if run.timed_out else ("RE" if error else None)
-    return ExecutionResponse(
+    response = ExecutionResponse(
         stdout=run.stdout,
         stderr=run.stderr,
         exit_code=run.returncode,
@@ -189,6 +198,46 @@ async def execute(req: ExecuteRequest) -> ExecutionResponse:
         timed_out=run.timed_out,
         error=error,
     )
+    if db.database_enabled():
+        response.error_id = await _save_run(req, response)
+    return response
+
+
+def _logged_error(response: ExecutionResponse) -> dict | None:
+    """What goes in error_logs: the crash, or a timeout (shown on the dashboard as "Timeout")."""
+    if response.error is not None:
+        e = response.error
+        return {"error_type": e.error_type, "message": e.message,
+                "line_number": e.line_number, "code_snippet": e.code_snippet}
+    if response.timed_out:
+        return {"error_type": "Timeout", "message": "The program did not finish within the time limit.",
+                "line_number": None, "code_snippet": None}
+    return None
+
+
+async def _save_run(req: ExecuteRequest, response: ExecutionResponse) -> int | None:
+    """Saves the run for the dashboard. A database problem never stops the student
+    seeing their result, so it is only logged."""
+    try:
+        _, error_id = await run_in_threadpool(
+            db.save_execution,
+            session_id=_session_uuid(req.session_id),
+            code=req.code,
+            course=req.course,
+            error=_logged_error(response),
+        )
+        return error_id
+    except Exception:
+        log.exception("could not save the run")
+        return None
+
+
+def _session_uuid(session_id: str | None) -> str:
+    """The frontend's session ID, or a fresh one (submissions.session_id is a UUID)."""
+    try:
+        return str(uuid.UUID(session_id or ""))
+    except ValueError:
+        return str(uuid.uuid4())
 
 
 @app.post("/api/hints/stage1", response_model=Stage1Response)
