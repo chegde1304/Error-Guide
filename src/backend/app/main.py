@@ -81,6 +81,7 @@ class ExecutionResponse(BaseModel):
     timed_out: bool
     error: ExecutionError | None
     error_id: int | None = None  # the error_logs row for this run's error, when saved
+    submission_id: int | None = None  # the submissions row for this run, when saved
 
 
 class ExecuteRequest(BaseModel):
@@ -89,6 +90,8 @@ class ExecuteRequest(BaseModel):
     course: str | None = None
     language: str | None = None
     session_id: str | None = None
+    # The output the student expects, if they have typed one (saved with the run).
+    expected: str | None = Field(default=None, max_length=MAX_EXPECTED_CHARS)
 
 
 class RunForHint(BaseModel):
@@ -98,7 +101,15 @@ class RunForHint(BaseModel):
     timed_out: bool = False
 
 
-class Stage1Request(BaseModel):
+class SavedError(BaseModel):
+    """Which saved error a hint is for, so it is recorded for the dashboard. The
+    session must be the one the error was saved under. Both optional."""
+
+    session_id: str | None = Field(default=None, max_length=64)
+    error_id: int | None = None
+
+
+class Stage1Request(SavedError):
     code: str = Field(max_length=MAX_CODE_CHARS)
     stdin: str = Field(default="", max_length=MAX_STDIN_CHARS)
     execution: RunForHint
@@ -111,6 +122,9 @@ class CheckOutputRequest(BaseModel):
     code: str = Field(max_length=MAX_CODE_CHARS)  # to drop input() prompts from the output
     stdout: str = Field(max_length=50_000)
     expected: str = Field(max_length=MAX_EXPECTED_CHARS)
+    # The saved run being checked (ExecutionResponse.submission_id) and its session.
+    session_id: str | None = Field(default=None, max_length=64)
+    submission_id: int | None = None
 
 
 class CheckOutputResponse(BaseModel):
@@ -120,6 +134,7 @@ class CheckOutputResponse(BaseModel):
     first_diff: int | None  # 1-based output line where they first differ
     expected_line: str | None
     actual_line: str | None
+    error_id: int | None = None  # the LogicError saved for a difference, for the hints
 
 
 class HintTurn(BaseModel):
@@ -127,7 +142,7 @@ class HintTurn(BaseModel):
     reply: str = Field(min_length=1, max_length=1_000)
 
 
-class FollowUpRequest(BaseModel):
+class FollowUpRequest(SavedError):
     code: str = Field(max_length=MAX_CODE_CHARS)
     stdin: str = Field(default="", max_length=MAX_STDIN_CHARS)
     execution: RunForHint
@@ -199,7 +214,7 @@ async def execute(req: ExecuteRequest) -> ExecutionResponse:
         error=error,
     )
     if db.database_enabled():
-        response.error_id = await _save_run(req, response)
+        response.submission_id, response.error_id = await _save_run(req, response)
     return response
 
 
@@ -215,29 +230,33 @@ def _logged_error(response: ExecutionResponse) -> dict | None:
     return None
 
 
-async def _save_run(req: ExecuteRequest, response: ExecutionResponse) -> int | None:
+async def _save_run(req: ExecuteRequest, response: ExecutionResponse) -> tuple[int | None, int | None]:
     """Saves the run for the dashboard. A database problem never stops the student
     seeing their result, so it is only logged."""
     try:
-        _, error_id = await run_in_threadpool(
+        return await run_in_threadpool(
             db.save_execution,
             session_id=_session_uuid(req.session_id),
             code=req.code,
             course=req.course,
             error=_logged_error(response),
+            expected_behaviour=req.expected,
         )
-        return error_id
     except Exception:
         log.exception("could not save the run")
+        return None, None
+
+
+def _valid_uuid(value: str | None) -> str | None:
+    try:
+        return str(uuid.UUID(value or ""))
+    except ValueError:
         return None
 
 
 def _session_uuid(session_id: str | None) -> str:
     """The frontend's session ID, or a fresh one (submissions.session_id is a UUID)."""
-    try:
-        return str(uuid.UUID(session_id or ""))
-    except ValueError:
-        return str(uuid.uuid4())
+    return _valid_uuid(session_id) or str(uuid.uuid4())
 
 
 @app.post("/api/hints/stage1", response_model=Stage1Response)
@@ -258,6 +277,12 @@ async def stage1_hint(req: Stage1Request) -> Stage1Response:
     # Internal analysis (root cause, misconception, giveaways) is for teachers and
     # later stages; it is logged, never sent to the student.
     log.info("stage1 %s", hint.to_dict())
+    if hint.category:
+        label = CATEGORY_LABELS.get(hint.category)
+        await _record_hint(req, 1, hint.question, concept=hint.category,
+                           message=f"Looks like {label}" if label else None)
+    else:
+        await _record_hint(req, 1, hint.question, concept=hint.internal.get("concept"))
     return Stage1Response(
         question=hint.question,
         error_type=hint.error_type,
@@ -270,12 +295,36 @@ async def stage1_hint(req: Stage1Request) -> Stage1Response:
 
 
 @app.post("/api/check-output", response_model=CheckOutputResponse)
-def check_output(req: CheckOutputRequest) -> CheckOutputResponse:
-    """Compare what a finished run printed with what the student expected. No model, no run."""
+async def check_output(req: CheckOutputRequest) -> CheckOutputResponse:
+    """Compare what a finished run printed with what the student expected. No model, no run.
+    For a saved run, a difference is saved as a LogicError and a match resolves the session's errors."""
     cmp = compare_output(req.stdout, req.expected, req.code)
     title, message = describe_difference(cmp)
+    error_id = None
+    session_id = _valid_uuid(req.session_id)
+    if db.database_enabled() and session_id and req.submission_id:
+        try:
+            error_id = await run_in_threadpool(
+                db.record_output_check, session_id=session_id, submission_id=req.submission_id,
+                matches=cmp.matches, expected=req.expected,
+            )
+        except Exception:
+            log.exception("could not save the output check")
     return CheckOutputResponse(matches=cmp.matches, title=title, message=message, first_diff=cmp.first_diff,
-                               expected_line=cmp.expected_line, actual_line=cmp.actual_line)
+                               expected_line=cmp.expected_line, actual_line=cmp.actual_line, error_id=error_id)
+
+
+async def _record_hint(req: SavedError, stage: int, text: str, **found) -> None:
+    """Saves a hint the student was shown, for the dashboard. Only logged if it fails."""
+    session_id = _valid_uuid(req.session_id)
+    if not (db.database_enabled() and session_id and req.error_id):
+        return
+    try:
+        await run_in_threadpool(
+            db.record_hint, session_id=session_id, error_id=req.error_id, stage=stage, text=text, **found
+        )
+    except Exception:
+        log.exception("could not save the hint")
 
 
 @app.post("/api/hints/followup", response_model=FollowUpResponse)
@@ -294,6 +343,8 @@ async def followup_hint(req: FollowUpRequest) -> FollowUpResponse:
     if result is None:
         raise HTTPException(422, "This run has no error to give a hint about.")
     log.info("stage2 %s", result.to_dict())
+    # Stage 1 was the first question; the follow-up to reply n is stage n + 1.
+    await _record_hint(req, len(turns) + 1, result.text)
     return FollowUpResponse(
         kind=result.kind,
         text=result.text,

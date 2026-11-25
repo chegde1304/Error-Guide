@@ -144,6 +144,7 @@ class StudentSession(SQLModel, table=True):
     title: str | None = None
     code: str | None = None
     last_execution: dict | None = Field(default=None, sa_column=Column(JSONB))
+    expected_output: str | None = None  # migrations/001_expected_output.sql
     created_at: datetime | None = Field(
         default=None, sa_column=Column(DateTime(timezone=True), server_default=func.now())
     )
@@ -240,3 +241,80 @@ def _resolve(db: Session, session_id: str, *, include_logic: bool) -> None:
     for row in db.exec(query).all():
         row.resolved_at = now
         db.add(row)
+
+
+# ---- Logic errors and hints ----------------------------------------------------------
+
+LOGIC_ERROR = "LogicError"
+LOGIC_MESSAGE = "The output differs from what was expected"
+
+
+def _submission_in_session(db: Session, submission_id: int, session_id: str) -> Submission | None:
+    sub = db.get(Submission, submission_id)
+    return sub if sub is not None and str(sub.session_id) == session_id else None
+
+
+def record_output_check(
+    *, session_id: str, submission_id: int, matches: bool, expected: str
+) -> int | None:
+    """After the student checks a finished run's output against what they expected.
+
+    A match resolves every open error of the session, logic errors included. A
+    difference is logged once per run as a LogicError, so the dashboard counts
+    wrong output next to crashes. Returns that error's id, or None.
+
+    The run must belong to the session; the session ID is the frontend's random
+    UUID, so an ID guessed from another session does nothing.
+    """
+    with Session(get_engine()) as db:
+        sub = _submission_in_session(db, submission_id, session_id)
+        if sub is None:
+            return None
+        sub.expected_behaviour = expected
+        db.add(sub)
+        if matches:
+            _resolve(db, session_id, include_logic=True)
+            db.commit()
+            return None
+        existing = db.exec(
+            select(ErrorLog).where(ErrorLog.submission_id == submission_id, ErrorLog.error_type == LOGIC_ERROR)
+        ).first()
+        if existing is None:
+            existing = ErrorLog(submission_id=submission_id, error_type=LOGIC_ERROR, message=LOGIC_MESSAGE)
+            db.add(existing)
+            db.flush()
+        error_id = existing.id
+        db.commit()
+        return error_id
+
+
+def record_hint(
+    *,
+    session_id: str,
+    error_id: int,
+    stage: int,
+    text: str,
+    concept: str | None = None,
+    message: str | None = None,
+) -> bool:
+    """A hint the student was shown: one hint_events row, and the error's
+    hint_stage_reached raised to `stage` (the dashboard counts an error with a
+    reply as "attempted"). `concept` and `message` fill in what the hint found out,
+    e.g. the kind of logic mistake, where the error doesn't have them yet.
+
+    Stage 1 is the first question; each reply's follow-up is the next stage.
+    False (and nothing saved) if the error isn't from this session.
+    """
+    with Session(get_engine()) as db:
+        err = db.get(ErrorLog, error_id)
+        if err is None or _submission_in_session(db, err.submission_id, session_id) is None:
+            return False
+        db.add(HintEvent(error_log_id=error_id, stage=min(stage, 32767), hint_text=text))
+        err.hint_stage_reached = max(err.hint_stage_reached or 1, min(stage, 32767))
+        if concept and not err.concept:
+            err.concept = concept
+        if message and err.error_type == LOGIC_ERROR:
+            err.message = message
+        db.add(err)
+        db.commit()
+        return True

@@ -69,7 +69,10 @@ class StudentSessionRename(BaseModel):
 
 class StudentSessionState(BaseModel):
     code: str = Field(max_length=20_000)
+    # The last run as the frontend shows it (an ExecutionResponse, plus the input it ran with).
     last_execution: dict[str, Any] | None = None
+    # What the student expects the program to print (Expected behaviour tab).
+    expected_output: str | None = Field(default=None, max_length=5_000)
 
 
 class StudentSessionDetail(BaseModel):
@@ -78,6 +81,8 @@ class StudentSessionDetail(BaseModel):
     language: str | None = None
     code: str | None = None
     last_execution: dict[str, Any] | None = None
+    expected_output: str | None = None
+    # The hint conversation: hints, the student's replies, and an event at each new run.
     messages: list[ChatMessageRecord]
 
 
@@ -159,6 +164,7 @@ def get_session(username: str, session_id: str) -> dict | None:
             "language": owned.language,
             "code": owned.code,
             "last_execution": owned.last_execution if isinstance(owned.last_execution, dict) else None,
+            "expected_output": owned.expected_output,
             "messages": [{"position": m.position, "role": m.role, "body": m.body} for m in messages],
         }
 
@@ -206,13 +212,16 @@ def rename_session(username: str, session_id: str, title: str | None) -> bool:
         return True
 
 
-def save_state(username: str, session_id: str, *, code: str, last_execution: dict | None) -> bool:
+def save_state(
+    username: str, session_id: str, *, code: str, last_execution: dict | None, expected_output: str | None = None
+) -> bool:
     with Session(get_engine()) as db:
         owned = owned_session(db, username, session_id)
         if owned is None:
             return False
         owned.code = code
         owned.last_execution = last_execution
+        owned.expected_output = expected_output if (expected_output or "").strip() else None
         owned.updated_at = datetime.now(timezone.utc)
         db.add(owned)
         db.commit()
@@ -276,7 +285,8 @@ async def state(
     session_id: UUID, payload: StudentSessionState, account: Account = Depends(current_student)
 ) -> Response:
     saved = await run_in_threadpool(
-        save_state, account.email, str(session_id), code=payload.code, last_execution=payload.last_execution
+        save_state, account.email, str(session_id), code=payload.code,
+        last_execution=payload.last_execution, expected_output=payload.expected_output,
     )
     if not saved:
         raise _NOT_FOUND

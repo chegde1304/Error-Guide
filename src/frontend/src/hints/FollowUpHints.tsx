@@ -4,13 +4,21 @@
  * short answer that ends the hints for this run.
  *
  * Rendered under the stage 1 hint with `key` set to that hint, so a new run or
- * a new hint starts a fresh conversation.
+ * a new hint starts a fresh conversation. A conversation restored from a saved
+ * session starts from `initialSteps`; each new step is passed to `onStep` so
+ * the Student View can save it.
  */
 
 import { useEffect, useRef, useState } from "react";
 import { CheckCircle2, Lightbulb, Send } from "lucide-react";
 import { getFollowUpHint } from "../api";
-import type { ExecutionResponse, FollowUpHint, HintTurn } from "../types";
+import type {
+  ExecutionResponse,
+  FollowUpHint,
+  HintTurn,
+  SavedErrorRef,
+} from "../types";
+import type { HintStep } from "../session/savedSession";
 
 const MAX_REPLY_CHARS = 1000;
 
@@ -21,11 +29,13 @@ type Props = {
   firstQuestion: string;
   // The output the student expected, when the hints are about a logic error.
   expected?: string;
+  // The saved session and error, so each follow-up is recorded for the dashboard.
+  saved?: SavedErrorRef;
+  initialSteps?: HintStep[];
+  onStep?: (step: HintStep) => void;
   onLookAtLine: (line: number) => void;
   errorMessage: (err: unknown, fallback: string) => string;
 };
-
-type Step = { reply: string; response: FollowUpHint };
 
 export default function FollowUpHints({
   code,
@@ -33,10 +43,13 @@ export default function FollowUpHints({
   execution,
   firstQuestion,
   expected,
+  saved,
+  initialSteps,
+  onStep,
   onLookAtLine,
   errorMessage,
 }: Props) {
-  const [steps, setSteps] = useState<Step[]>([]);
+  const [steps, setSteps] = useState<HintStep[]>(initialSteps ?? []);
   const [draft, setDraft] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -67,12 +80,17 @@ export default function FollowUpHints({
     setIsLoading(true);
     setError(null);
     try {
-      const response =
-        expected === undefined
-          ? await getFollowUpHint(code, stdin, execution, turns)
-          : await getFollowUpHint(code, stdin, execution, turns, expected);
+      const response = await getFollowUpHint(
+        code,
+        stdin,
+        execution,
+        turns,
+        expected,
+        saved,
+      );
       if (!mounted.current) return;
       setSteps((prev) => [...prev, { reply, response }]);
+      onStep?.({ reply, response });
       setDraft("");
     } catch (err) {
       if (!mounted.current) return;

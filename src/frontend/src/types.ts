@@ -21,7 +21,20 @@ export interface ExecutionResponse {
   status: string | null;
   timed_out: boolean;
   error: ExecutionError | null;
+  // The saved error and run, when the backend has a database. Sent back with
+  // the hint and output check requests so they are recorded for the dashboard.
   error_id: number | null;
+  submission_id?: number | null;
+}
+
+// A run as saved with the session: the result plus the input it ran with, so
+// follow-up hints after continuing get the same input.
+export type SavedExecution = ExecutionResponse & { stdin?: string };
+
+// Ties a hint or output check to the saved session and error.
+export interface SavedErrorRef {
+  session_id?: string;
+  error_id?: number | null;
 }
 
 // The stage 1 hint from /api/hints/stage1: one leading question about the
@@ -49,6 +62,8 @@ export interface OutputCheck {
   first_diff: number | null;
   expected_line: string | null;
   actual_line: string | null;
+  // The LogicError saved for a difference, when the run was saved.
+  error_id?: number | null;
 }
 
 // Stage 2: one question the student was asked and what they replied.
@@ -85,12 +100,28 @@ export type ChatMessage = {
   gated?: boolean; // true while the student still owes the check answer
 };
 
-// A chat message as saved to the student's account. body holds every
-// ChatMessage field except role.
+// A message of the hint conversation as saved to the student's account.
+// "hint": the stage 1 question (with the output check, for a logic error);
+// "reply": what the student answered; "followup": the response to it;
+// "run": an event marking a new run or check, which starts a new conversation.
+export type SavedHintBody =
+  | {
+      kind: "hint";
+      text: string;
+      hint: Stage1Hint;
+      check?: OutputCheck | null;
+      expected?: string | null;
+    }
+  | { kind: "reply"; text: string }
+  | { kind: "followup"; text: string; followup: FollowUpHint }
+  | { kind: "run"; text: string };
+
+// One saved message. Sessions saved by the team's chat version have bodies
+// in the ChatMessage shape instead (no kind); those are ignored on restore.
 export interface ChatMessageRecord {
   position: number;
   role: ChatMessage["role"];
-  body: Omit<ChatMessage, "role">;
+  body: SavedHintBody | Omit<ChatMessage, "role">;
 }
 
 // One row of the student's session history.
@@ -112,7 +143,8 @@ export interface StudentSessionDetail {
   course: string | null;
   language: string | null;
   code: string | null;
-  last_execution: ExecutionResponse | null;
+  last_execution: SavedExecution | null;
+  expected_output?: string | null;
   messages: ChatMessageRecord[];
 }
 

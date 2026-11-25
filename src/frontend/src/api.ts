@@ -11,6 +11,8 @@ import type {
   OutputCheck,
   HintTurn,
   ExecutionResponse,
+  SavedErrorRef,
+  SavedExecution,
   InsightsResponse,
   StudentSessionDetail,
   StudentSessionSummary,
@@ -30,6 +32,7 @@ export async function executeCode(
   language?: string,
   sessionId?: string,
   stdin = "",
+  expected = "",
 ): Promise<ExecutionResponse> {
   const response = await axios.post<ExecutionResponse>(
     `${API_URL}/api/execute`,
@@ -39,6 +42,7 @@ export async function executeCode(
       course,
       language,
       session_id: sessionId,
+      expected: expected.trim() ? expected : undefined,
     },
   );
   return response.data;
@@ -48,12 +52,14 @@ export async function executeCode(
 // cause of the error without giving the fix. Sends back the code, input and
 // result of that run, so the backend does not have to run the code again.
 // expected: the output the student expected, for a run that finished but
-// printed something else (a logic error).
+// printed something else (a logic error). saved: the session and saved error,
+// so the hint is recorded for the instructor dashboard.
 export async function getStage1Hint(
   code: string,
   stdin: string,
   execution: ExecutionResponse,
   expected?: string,
+  saved: SavedErrorRef = {},
 ): Promise<Stage1Hint> {
   const response = await axios.post<Stage1Hint>(
     `${API_URL}/api/hints/stage1`,
@@ -67,6 +73,7 @@ export async function getStage1Hint(
         timed_out: execution.timed_out,
       },
       expected,
+      ...saved,
     },
     // The model call can take several seconds.
     { timeout: 120000 },
@@ -83,6 +90,7 @@ export async function getFollowUpHint(
   execution: ExecutionResponse,
   turns: HintTurn[],
   expected?: string,
+  saved: SavedErrorRef = {},
 ): Promise<FollowUpHint> {
   const response = await axios.post<FollowUpHint>(
     `${API_URL}/api/hints/followup`,
@@ -97,6 +105,7 @@ export async function getFollowUpHint(
       },
       turns,
       expected,
+      ...saved,
     },
     { timeout: 120000 },
   );
@@ -104,15 +113,24 @@ export async function getFollowUpHint(
 }
 
 // Compares what a finished run printed with what the student expected it to
-// print. No model call and no new run, so it is quick.
+// print. No model call and no new run, so it is quick. For a saved run
+// (sessionId and submissionId), a difference is saved as a logic error.
 export async function checkOutput(
   code: string,
   stdout: string,
   expected: string,
+  sessionId?: string,
+  submissionId?: number | null,
 ): Promise<OutputCheck> {
   const response = await axios.post<OutputCheck>(
     `${API_URL}/api/check-output`,
-    { code, stdout, expected },
+    {
+      code,
+      stdout,
+      expected,
+      session_id: sessionId,
+      submission_id: submissionId ?? undefined,
+    },
   );
   return response.data;
 }
@@ -210,15 +228,21 @@ export async function appendChatMessages(
   );
 }
 
-// Saves the editor code and the latest run result.
+// Saves the editor code, the latest run (with its input) and the output the
+// student expects.
 export async function saveSessionState(
   sessionId: string,
   code: string,
-  lastExecution: ExecutionResponse | null,
+  lastExecution: SavedExecution | null,
+  expected = "",
 ): Promise<void> {
   await axios.put(
     `${studentSessionUrl(sessionId)}/state`,
-    { code, last_execution: lastExecution },
+    {
+      code,
+      last_execution: lastExecution,
+      expected_output: expected.trim() ? expected : null,
+    },
     { headers: await authHeaders() },
   );
 }

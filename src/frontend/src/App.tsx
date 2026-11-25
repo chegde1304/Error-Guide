@@ -22,8 +22,18 @@ import SessionHistoryPage from "./pages/SessionHistoryPage";
 import ProtectedRoute from "./auth/ProtectedRoute";
 import { useAuth } from "./auth/useAuth";
 import { useStudentSession } from "./session/useStudentSession";
-import { loadOrRegisterSession, restoreSession } from "./session/savedSession";
-import type { ExecutionResponse, OutputCheck, Stage1Hint } from "./types";
+import {
+  type HintStep,
+  loadOrRegisterSession,
+  restoreSession,
+} from "./session/savedSession";
+import type {
+  ChatMessageRecord,
+  ExecutionResponse,
+  OutputCheck,
+  SavedErrorRef,
+  Stage1Hint,
+} from "./types";
 import {
   getTourSample,
   startStudentTour,
@@ -32,6 +42,7 @@ import {
 import { hasSeenTour } from "./tour/tourStatus";
 import type { Driver } from "driver.js";
 import {
+  appendChatMessages,
   checkOutput,
   executeCode,
   getStage1Hint,
@@ -186,6 +197,8 @@ function App() {
   // The expected output that outputCheck (and any hint about it) is for.
   const [checkedExpected, setCheckedExpected] = useState("");
   const [checkError, setCheckError] = useState<string | null>(null);
+  // Follow-ups restored with a saved hint, shown under it again.
+  const [restoredSteps, setRestoredSteps] = useState<HintStep[]>([]);
 
   const navigate = useNavigate();
   const location = useLocation();
@@ -233,6 +246,7 @@ function App() {
     setOutputCheck(null);
     setCheckedExpected("");
     setCheckError(null);
+    setRestoredSteps([]);
     setSplit(getSavedSplit(sessionId));
     setIsTourDemo(false);
     setSyncedSessionId(null);
@@ -251,9 +265,13 @@ function App() {
   // the page still works but isn't saved.
   const isSynced = sessionId !== null && syncedSessionId === sessionId;
 
+  // The session's saved hint conversation, so new messages get the next positions.
+  const chatRef = useRef<ChatMessageRecord[]>([]);
+
   useEffect(() => {
     if (!sessionId) return;
     let cancelled = false;
+    chatRef.current = [];
     loadOrRegisterSession(
       sessionId,
       studentSession?.course ?? "",
@@ -263,9 +281,44 @@ function App() {
         if (cancelled) return;
         if (detail) {
           const restored = restoreSession(detail);
+          chatRef.current = detail.messages;
           setCode(restored.code);
           setRanCode(restored.code);
+          setStdin(restored.stdin);
+          setRanStdin(restored.stdin);
           setResult(restored.result);
+          setExpected(restored.expected);
+          const finished =
+            restored.result !== null &&
+            restored.result.error === null &&
+            !restored.result.timed_out;
+          if (finished && restored.expected.trim()) setOutputTab("expected");
+          if (restored.hint) {
+            setHint(restored.hint);
+            setRestoredSteps(restored.steps);
+            setOutputCheck(restored.check);
+            setCheckedExpected(restored.checkedExpected);
+          } else if (finished && restored.result && restored.expected.trim()) {
+            // No hint yet: show whether the last run matched again (quick, no model).
+            const expectedText = restored.expected;
+            setIsChecking(true);
+            checkOutput(
+              restored.code,
+              restored.result.stdout,
+              expectedText,
+              sessionId,
+              restored.result.submission_id,
+            )
+              .then((check) => {
+                if (cancelled) return;
+                setOutputCheck(check);
+                setCheckedExpected(expectedText);
+              })
+              .catch(() => {})
+              .finally(() => {
+                if (!cancelled) setIsChecking(false);
+              });
+          }
         }
         setSyncedSessionId(sessionId);
       })
@@ -414,8 +467,45 @@ function App() {
   const resetProgression = () => {
     setHint(null);
     setHintError(null);
+    setRestoredSteps([]);
     setOutputCheck(null);
     setCheckError(null);
+  };
+
+  // Saves messages of the hint conversation to the student's account.
+  // Nothing is saved before the session has loaded, or in the tour demo.
+  const saveChat = (records: Omit<ChatMessageRecord, "position">[]) => {
+    if (!isSynced || !sessionId || isTourDemo) return;
+    const start = chatRef.current.length;
+    const added = records.map((r, i) => ({ ...r, position: start + i }));
+    chatRef.current = [...chatRef.current, ...added];
+    appendChatMessages(sessionId, added).catch(() => {});
+  };
+
+  // A new run or output check starts a new conversation. The saved copy marks
+  // where, so only the latest conversation is restored.
+  const startNewConversation = () => {
+    const last = chatRef.current[chatRef.current.length - 1];
+    if (last && (last.body as { kind?: string }).kind !== "run") {
+      saveChat([{ role: "event", body: { kind: "run", text: "New run" } }]);
+    }
+  };
+
+  // Keeps the code, the run (with its input) and the expected output, so the
+  // session can be continued from here.
+  const saveState = (
+    savedCode: string,
+    run: ExecutionResponse | null,
+    runStdin: string,
+    expectedText: string,
+  ) => {
+    if (!isSynced || !sessionId || isTourDemo) return;
+    saveSessionState(
+      sessionId,
+      savedCode,
+      run ? { ...run, stdin: runStdin } : null,
+      expectedText,
+    ).catch(() => {});
   };
 
   // Load an uploaded file into the editor.
@@ -466,22 +556,21 @@ function App() {
         studentSession?.language || editorLanguage.label,
         requestSessionId ?? undefined,
         stdin,
+        expected,
       );
       if (sessionIdRef.current !== requestSessionId) return;
       setResult(response);
       setRanCode(code);
       setRanStdin(stdin);
+      startNewConversation();
       const finished = response.error === null && !response.timed_out;
       if (!finished) setOutputTab("output");
       // The student already said what they expect: check the new output too,
       // so they can see straight away whether their change worked.
       if (finished && expected.trim() && !isTourDemo) {
-        void runOutputCheck(code, response.stdout, expected);
+        void runOutputCheck(code, response, expected);
       }
-      // Keep the code and result so the session can be continued from here.
-      if (isSynced && requestSessionId) {
-        saveSessionState(requestSessionId, code, response).catch(() => {});
-      }
+      saveState(code, response, stdin, expected);
     } catch (err) {
       if (sessionIdRef.current !== requestSessionId) return;
       setApiError(requestErrorMessage(err, "Failed to reach the backend."));
@@ -537,18 +626,26 @@ function App() {
 
   // Compares a finished run's output with what the student expected. Any
   // hint from before is about the old comparison, so it is cleared.
+  // For a saved run, a difference is saved as a logic error for the dashboard.
   const runOutputCheck = async (
     ranWith: string,
-    stdout: string,
+    run: ExecutionResponse,
     expectedText: string,
   ) => {
     const requestSessionId = sessionId;
     setHint(null);
     setHintError(null);
+    setRestoredSteps([]);
     setCheckError(null);
     setIsChecking(true);
     try {
-      const response = await checkOutput(ranWith, stdout, expectedText);
+      const response = await checkOutput(
+        ranWith,
+        run.stdout,
+        expectedText,
+        requestSessionId ?? undefined,
+        run.submission_id,
+      );
       if (sessionIdRef.current !== requestSessionId) return;
       setOutputCheck(response);
       setCheckedExpected(expectedText);
@@ -563,7 +660,16 @@ function App() {
 
   const handleCheckOutput = () => {
     if (!result || !ranOk || !expected.trim()) return;
-    void runOutputCheck(ranCode, result.stdout, expected);
+    startNewConversation();
+    saveState(ranCode, result, ranStdin, expected);
+    void runOutputCheck(ranCode, result, expected);
+  };
+
+  // The saved session and error the hints are about, so they are recorded
+  // for the instructor dashboard.
+  const savedError: SavedErrorRef = {
+    session_id: sessionId ?? undefined,
+    error_id: isLogicError ? outputCheck?.error_id : result?.error_id,
   };
 
   // Asks for the stage 1 hint: one leading question that points at the cause
@@ -578,12 +684,30 @@ function App() {
     const requestSessionId = sessionId;
     setIsHintLoading(true);
     setHintError(null);
+    const logic = isLogicError;
     try {
-      const response = isLogicError
-        ? await getStage1Hint(ranCode, ranStdin, result, checkedExpected)
-        : await getStage1Hint(ranCode, ranStdin, result);
+      const response = await getStage1Hint(
+        ranCode,
+        ranStdin,
+        result,
+        logic ? checkedExpected : undefined,
+        savedError,
+      );
       if (sessionIdRef.current !== requestSessionId) return;
       setHint(response);
+      setRestoredSteps([]);
+      saveChat([
+        {
+          role: "assistant",
+          body: {
+            kind: "hint",
+            text: response.question,
+            hint: response,
+            check: logic ? outputCheck : null,
+            expected: logic ? checkedExpected : null,
+          },
+        },
+      ]);
     } catch (err) {
       if (sessionIdRef.current !== requestSessionId) return;
       setHintError(requestErrorMessage(err, "Failed to get a hint."));
@@ -1259,6 +1383,24 @@ function App() {
                               firstQuestion={hint.question}
                               expected={
                                 isLogicError ? checkedExpected : undefined
+                              }
+                              saved={savedError}
+                              initialSteps={restoredSteps}
+                              onStep={(step) =>
+                                saveChat([
+                                  {
+                                    role: "student",
+                                    body: { kind: "reply", text: step.reply },
+                                  },
+                                  {
+                                    role: "assistant",
+                                    body: {
+                                      kind: "followup",
+                                      text: step.response.text,
+                                      followup: step.response,
+                                    },
+                                  },
+                                ])
                               }
                               onLookAtLine={focusErrorLine}
                               errorMessage={requestErrorMessage}
