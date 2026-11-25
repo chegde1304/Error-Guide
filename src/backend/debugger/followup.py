@@ -38,6 +38,7 @@ from .guardrails import (
     check_question,
     new_code_problems,
     repeats_earlier_question,
+    visible_error_text,
 )
 from .prompts import (
     FOLLOWUP_PROMPT_VERSION,
@@ -157,6 +158,7 @@ def followup_for_report(
 def _check(draft: FollowUpDraft, report: ErrorReport, code: str, final: bool,
            student_words: set[str], earlier_questions: list[str]) -> list[str]:
     giveaways = set(report.giveaways) | {g for g in draft.giveaways if g}
+    visible = visible_error_text(report.error_type, report.message) if report.kind != "logic" else ""
     problems: list[str] = []
     should_answer = final or draft.assessment == "found_it"
     if should_answer and draft.response_type != "answer":
@@ -166,11 +168,11 @@ def _check(draft: FollowUpDraft, report: ErrorReport, code: str, final: bool,
     if draft.response_type == "answer":
         # On the last follow-up the answer may name things; it still must not write the fix as code.
         problems += check_answer(draft.text, giveaways=set() if final else giveaways, code=code,
-                                 allowed_words=student_words)
+                                 allowed_words=student_words, visible_text=visible)
     else:
         problems += check_question(draft.text, giveaways=giveaways, code=code,
                                    student_line_text=" ".join(sorted(student_words)),
-                                   max_words=MAX_FOLLOWUP_QUESTION_WORDS)
+                                   max_words=MAX_FOLLOWUP_QUESTION_WORDS, visible_text=visible)
         if repeats_earlier_question(draft.text, earlier_questions):
             problems.append("It repeats an earlier question; ask something more specific.")
     if report.kind == "logic":

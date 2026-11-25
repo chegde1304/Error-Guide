@@ -42,8 +42,12 @@ def check_question(
     code: str,
     student_line_text: str | None = None,
     max_words: int = MAX_WORDS,
+    visible_text: str = "",
 ) -> list[str]:
-    """Return a list of problems. An empty list means the question passes."""
+    """Return a list of problems. An empty list means the question passes.
+
+    `visible_text` is what the student can already see on screen (the error line in the
+    Output tab). Quoting it is never a leak, so wording and names in it are not flagged."""
     problems: list[str] = []
     q = question.strip()
     if not q:
@@ -68,16 +72,17 @@ def check_question(
         problems.append("It must be a single paragraph.")
 
     lowered = q.lower()
+    seen = visible_text.lower()
     for pattern in _BANNED_PHRASES:
         m = re.search(pattern, lowered)
-        if m:
+        if m and m.group(0) not in seen:
             problems.append(
                 f"It uses wording that instructs or reveals the fix (\"{m.group(0)}\"). Suggesting something "
                 "to print or inspect is fine; telling them what to change is not."
             )
 
     # Words the student already wrote on the failing line are fair to quote back.
-    problems += _giveaway_problems(q, giveaways, student_words(student_line_text or ""))
+    problems += _giveaway_problems(q, giveaways, student_words(student_line_text or "") | student_words(visible_text))
 
     if not _is_anchored(q, code):
         problems.append(
@@ -114,6 +119,7 @@ def check_answer(
     giveaways: set[str],
     code: str,
     allowed_words: set[str] = frozenset(),
+    visible_text: str = "",
 ) -> list[str]:
     """Checks for a stage 2 answer. `allowed_words` are words the student already wrote
     (their code's failing line and their replies), which may be quoted back."""
@@ -129,13 +135,15 @@ def check_answer(
     if "\n" in a:
         problems.append("It must be a single paragraph.")
     lowered = a.lower()
+    seen = visible_text.lower()
     for pattern in _ANSWER_BANNED:
-        if re.search(pattern, lowered):
+        m = re.search(pattern, lowered)
+        if m and m.group(0) not in seen:
             problems.append(
                 f"It tells the student what to write (matched '{pattern.strip(chr(92) + 'b')}'); "
                 "explain the cause and leave the change to them."
             )
-    problems += _giveaway_problems(a, giveaways, allowed_words)
+    problems += _giveaway_problems(a, giveaways, set(allowed_words) | student_words(visible_text))
     if not _is_anchored(a, code):
         problems.append("Mention the line number or quote an identifier from the student's program.")
     return problems
@@ -246,3 +254,14 @@ def logic_giveaway_problems(text: str, giveaways: set[str], allowed: str) -> lis
         if re.search(rf"(?<![\w.<>=!/*+-]){re.escape(term)}(?![\w.<>=!/*+-])", text):
             problems.append(f"It mentions '{term}', which gives the answer away.")
     return problems
+
+
+def visible_error_text(error_type: str | None, message: str | None) -> str:
+    """The error line exactly as the Output tab shows it: Python's message without its
+    "Did you mean" suggestion, which the app holds back because it is the answer."""
+    from .hints import strip_suggestion
+
+    if not error_type:
+        return ""
+    msg = strip_suggestion(message) or ""
+    return f"{error_type}: {msg}" if msg else error_type

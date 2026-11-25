@@ -12,7 +12,7 @@ from .analysis import ErrorReport, analyse
 from pydantic import Field
 
 from .fallback import fallback_question, logic_fallback_question
-from .guardrails import check_question, logic_giveaway_problems, new_code_problems
+from .guardrails import check_question, logic_giveaway_problems, new_code_problems, visible_error_text
 from .logic import CATEGORIES, analyse_logic
 from .prompts import LOGIC_PROMPT_VERSION, LOGIC_SYSTEM_PROMPT, PROMPT_VERSION, build_logic_message
 from .providers import HintDraft, HintModel, default_hint_model, record_model_seconds
@@ -187,7 +187,8 @@ def hint_for_report(code: str, report: ErrorReport, model: HintModel | None = No
         record_model_seconds(internal, started)
         giveaways = set(report.giveaways) | {g for g in draft.giveaways if g}
         problems = check_question(
-            draft.question, giveaways=giveaways, code=code, student_line_text=report.line_text
+            draft.question, giveaways=giveaways, code=code, student_line_text=report.line_text,
+            visible_text=visible_error_text(report.error_type, report.message),
         )
         if not problems:
             log.info("stage 1 hint from %s on attempt %d", model.name, attempt)

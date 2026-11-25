@@ -176,3 +176,44 @@ def test_overflow_follow_up_quotes_the_power_operator():
     result, _ = follow(code, [("On line 2, how big is x ** 1000?", "i dont know")],
                        [draft("unsure", "question", q, giveaways=(), cause_line=2)], stdin="")
     assert result.source == "model" and result.text == q
+
+
+MATH = "import math\nprint(math.sqroot(16))\n"
+
+
+def test_text_the_student_can_see_is_not_flagged():
+    from debugger.guardrails import check_question
+
+    # Python's message (minus its hidden suggestion) is on screen, so its words may be quoted
+    # even when they would otherwise look like instructions or giveaways.
+    visible = "ValueError: should be a positive number, try using abs"
+    q = 'On line 2 Python says "try using abs". What value does x have just before that line?'
+    code = "x = -1\nprint(f(x))\n"
+    assert check_question(q, giveaways={"abs"}, code=code)  # not visible: flagged
+    assert check_question(q, giveaways={"abs"}, code=code, visible_text=visible) == []
+
+
+def test_hidden_did_you_mean_is_still_off_limits_and_the_model_is_told():
+    # From the log: the hint pointed at the error message's "Did you mean" hint, but the Output
+    # tab hides that suggestion, so the student would be sent looking for something they can't see.
+    rejected = ("That's okay, it's easy to miss a letter in a name like this. Look closely at the word right "
+                "after math. on line 2 and read it letter by letter. Does it have the same letters, in the same "
+                "order, as the name in the error message's Did you mean hint?")
+    better = ("That's okay, it's easy to miss a letter in a name like this. Look closely at the word right after "
+              "math. on line 2. Is that name really one of the things the math module contains?")
+    result, client = follow(MATH, [("On line 2, does math really contain sqroot?", "i dont know")],
+                            [draft("unsure", "question", rejected, giveaways=("sqrt",)),
+                             draft("unsure", "question", better, giveaways=("sqrt",))], stdin="")
+    assert result.text == better and "did you mean" in str(result.internal["rejected"]).lower()
+    user = client.calls[0]["messages"][0]["content"]
+    assert "<student_sees>" in user and "module 'math' has no attribute 'sqroot'" in user
+    assert "Did you mean" not in user.split("<student_sees>")[1]
+
+
+def test_visible_did_you_mean_would_be_allowed():
+    from debugger.guardrails import check_question
+
+    q = "On line 2, what does the Did you mean part of the error say, and how is it spelled differently?"
+    code = "import math\nprint(math.sqroot(16))\n"
+    shown = "AttributeError: module 'math' has no attribute 'sqroot'. Did you mean: 'sqrt'?"
+    assert check_question(q, giveaways={"sqrt"}, code=code, visible_text=shown) == []
