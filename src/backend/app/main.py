@@ -34,7 +34,7 @@ from app.student_sessions import router as student_sessions_router
 from debugger.analysis import analyse
 from debugger.explain import explain
 from debugger.followup import followup_for_run
-from debugger.hints import hint_for_run
+from debugger.hints import hint_for_run, strip_suggestion
 from debugger.logic import CATEGORY_LABELS, compare_output, describe_difference
 from debugger.runner import RunResult, SandboxUnavailable, run_student_code
 
@@ -60,6 +60,31 @@ app.add_middleware(
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
     allow_headers=["Content-Type", "Authorization"],
 )
+
+
+class _RequestTimer:
+    """Logs how long each API request took, e.g. "GET /api/student/sessions 200 in 0.21 s",
+    so a slow screen can be traced to the request behind it. A plain ASGI wrapper, so it
+    adds nothing measurable to the request itself."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or not scope["path"].startswith("/api/"):
+            return await self.app(scope, receive, send)
+        started = perf_counter()
+
+        async def send_and_note(message):
+            if message["type"] == "http.response.start":
+                log.info("%s %s %s in %.2f s", scope["method"], scope["path"], message["status"],
+                         perf_counter() - started)
+            await send(message)
+
+        await self.app(scope, receive, send_and_note)
+
+
+app.add_middleware(_RequestTimer)
 app.include_router(student_sessions_router)
 app.include_router(dashboard_router)
 
@@ -226,7 +251,9 @@ def _logged_error(response: ExecutionResponse) -> dict | None:
     """What goes in error_logs: the crash, or a timeout (shown on the dashboard as "Timeout")."""
     if response.error is not None:
         e = response.error
-        return {"error_type": e.error_type, "message": e.message,
+        # The Output tab shows Python's full message, but the dashboard groups errors by
+        # message, so the saved one leaves out "Did you mean: 'total'?" (as before).
+        return {"error_type": e.error_type, "message": strip_suggestion(e.message),
                 "line_number": e.line_number, "code_snippet": e.code_snippet}
     if response.timed_out:
         return {"error_type": "Timeout", "message": "The program did not finish within the time limit.",

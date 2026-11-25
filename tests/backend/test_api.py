@@ -161,3 +161,11 @@ def test_hint_routes_log_where_the_time_went(client, caplog):
     assert [line.split()[0] for line in lines] == ["stage1", "stage2"]
     # No model here, so no model calls; the rule-based question is all "checks".
     assert all("model 0.00 s over 0 call(s)" in line and "source fallback" in line for line in lines)
+
+
+def test_every_api_request_logs_its_time(client, caplog):
+    caplog.set_level("INFO", logger="debugger.api")
+    client.post("/api/execute", json={"code": "print(1)\n"})
+    client.get("/health")
+    lines = [r.getMessage() for r in caplog.records if " in " in r.getMessage() and r.getMessage().endswith(" s")]
+    assert len(lines) == 1 and lines[0].startswith("POST /api/execute 200 in ")

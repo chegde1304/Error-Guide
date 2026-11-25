@@ -23,7 +23,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlmodel import Session, select
 
 from app.auth import Account, current_student
-from app.db import ChatMessage, StudentSession, get_engine
+from app.db import ChatMessage, StudentSession, get_engine, get_read_engine
 
 router = APIRouter(prefix="/api/student", tags=["student-sessions"])
 
@@ -145,13 +145,13 @@ def create_session(*, username: str, session_id: str, course: str | None, langua
 
 
 def list_sessions(username: str) -> list[dict]:
-    with Session(get_engine()) as db:
+    with Session(get_read_engine()) as db:
         rows = db.execute(_LIST_SQL, {"username": username}).mappings().all()
         return [{**row, "id": str(row["id"])} for row in rows]
 
 
 def get_session(username: str, session_id: str) -> dict | None:
-    with Session(get_engine()) as db:
+    with Session(get_read_engine()) as db:
         owned = owned_session(db, username, session_id)
         if owned is None:
             return None

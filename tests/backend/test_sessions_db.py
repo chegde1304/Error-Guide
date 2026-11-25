@@ -203,3 +203,44 @@ def test_deleting_a_session_keeps_only_the_daily_counts(client, logins, sql):
     [counted] = sql("SELECT * FROM error_daily_counts WHERE course = 'ENGG1001'")
     assert counted["error_type"] == "NameError" and counted["message"] == "name '...' is not defined"
     assert client.get(f"/api/student/sessions/{sid}", headers=student).status_code == 404
+
+
+# === Trips to the database ===
+
+
+@pytest.fixture
+def statements():
+    """Counts the SQL statements sent to the database."""
+    from sqlalchemy import event
+
+    from app import db
+
+    count = {"n": 0}
+
+    def note(*args, **kwargs):
+        count["n"] += 1
+
+    engine = db.get_engine()
+    event.listen(engine, "before_cursor_execute", note)
+    yield count
+    event.remove(engine, "before_cursor_execute", note)
+
+
+def test_a_run_is_saved_in_one_statement(client, statements, sql):
+    sid = str(uuid.uuid4())
+    client.post("/api/execute", json={"code": CRASH, "session_id": sid})
+    statements["n"] = 0
+    body = client.post("/api/execute", json={"code": FIXED, "session_id": sid}).json()
+    assert statements["n"] == 1 and body["submission_id"]
+    assert sql("SELECT count(*) AS n FROM error_logs e JOIN submissions s ON s.id = e.submission_id "
+               "WHERE s.session_id = %s AND e.resolved_at IS NULL", sid)[0]["n"] == 0
+
+
+def test_the_login_role_is_looked_up_once(client, logins, statements):
+    student = logins.account("student")
+    client.get("/api/student/me", headers=student)
+    statements["n"] = 0
+    assert client.get("/api/student/me", headers=student).status_code == 200
+    assert statements["n"] == 0  # the role came from the cache
+    client.get("/api/student/sessions", headers=student)
+    assert statements["n"] == 1  # just the list itself

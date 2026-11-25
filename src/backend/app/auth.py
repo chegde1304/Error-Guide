@@ -14,15 +14,17 @@ only fills in when an extra hook is set up; profiles is always there.
 from __future__ import annotations
 
 import os
+import time
 from dataclasses import dataclass
 from functools import lru_cache
+from threading import Lock
 
 import jwt
 from fastapi import Header, HTTPException
 from sqlalchemy import text
 from sqlmodel import Session
 
-from app.db import get_engine, require_database
+from app.db import get_read_engine, require_database
 
 
 @dataclass(frozen=True)
@@ -67,11 +69,29 @@ def verify_token(authorization: str | None) -> dict:
         raise HTTPException(401, "Please log in again.") from exc
 
 
+# Roles are set once, by the sign-up trigger, so a found role is kept for a few minutes
+# instead of being looked up again on every request (each lookup is a trip to the database).
+ROLE_CACHE_SECONDS = 300
+_roles: dict[str, tuple[str, float]] = {}
+_roles_lock = Lock()
+
+
 def role_of(user_id: str) -> str | None:
-    with Session(get_engine()) as db:
-        return db.execute(
+    now = time.monotonic()
+    with _roles_lock:
+        cached = _roles.get(user_id)
+    if cached and now - cached[1] < ROLE_CACHE_SECONDS:
+        return cached[0]
+    with Session(get_read_engine()) as db:
+        role = db.execute(
             text("SELECT role FROM profiles WHERE id = CAST(:id AS uuid)"), {"id": user_id}
         ).scalar()
+    if role is not None:  # an account without a profile yet is looked up again next time
+        with _roles_lock:
+            if len(_roles) > 10_000:
+                _roles.clear()
+            _roles[user_id] = (role, now)
+    return role
 
 
 def _account(authorization: str | None, role: str) -> Account:

@@ -18,7 +18,7 @@ import os
 from datetime import datetime, timezone
 
 from fastapi import HTTPException
-from sqlalchemy import Column, DateTime, ForeignKey, SmallInteger, func
+from sqlalchemy import Column, DateTime, ForeignKey, SmallInteger, func, text, update
 from sqlalchemy.dialects.postgresql import JSONB, UUID as PGUUID
 from sqlmodel import Field, Session, SQLModel, create_engine, select
 
@@ -61,6 +61,13 @@ def get_engine():
         _engine = create_engine(url, pool_pre_ping=True, connect_args={"prepare_threshold": None})
         _engine_url = url
     return _engine
+
+
+def get_read_engine():
+    """The same connections, in autocommit mode, for reads that change nothing. Each read
+    then skips the BEGIN and ROLLBACK round trips to the database (with Supabase a
+    round trip is tens to hundreds of milliseconds, depending on its region)."""
+    return get_engine().execution_options(isolation_level="AUTOCOMMIT")
 
 
 def require_database() -> None:
@@ -198,49 +205,52 @@ def save_execution(
 
     Returns (submission_id, error_id or None).
     """
-    with Session(get_engine()) as db:
-        if error is None:
-            _resolve(db, session_id, include_logic=False)
+    # One statement, so one trip to the database (plus the connection check) instead of
+    # a transaction of four to six. A single statement is atomic on its own.
+    with Session(get_read_engine()) as db:
+        row = db.execute(_SAVE_EXECUTION_SQL, {
+            "session_id": session_id, "code": code, "code_hash": code_hash(code),
+            "expected": expected_behaviour or None, "course": course,
+            "resolve": error is None, "has_error": error is not None,
+            "error_type": (error or {}).get("error_type"), "message": (error or {}).get("message"),
+            "line_number": (error or {}).get("line_number"), "code_snippet": (error or {}).get("code_snippet"),
+        }).one()
+        return row.submission_id, row.error_id
 
-        submission = Submission(
-            session_id=session_id,
-            code=code,
-            code_hash=code_hash(code),
-            expected_behaviour=expected_behaviour or None,
-            course=course,
-        )
-        db.add(submission)
-        db.flush()
 
-        error_id = None
-        if error is not None:
-            row = ErrorLog(
-                submission_id=submission.id,
-                error_type=error["error_type"],
-                message=error.get("message"),
-                line_number=error.get("line_number"),
-                code_snippet=error.get("code_snippet"),
-            )
-            db.add(row)
-            db.flush()
-            error_id = row.id
-
-        db.commit()
-        return submission.id, error_id
+# A finished run resolves the session's earlier crashes (not its logic errors); the
+# UPDATE can't see the submission inserted beside it, as in the team's version.
+_SAVE_EXECUTION_SQL = text("""
+WITH resolved AS (
+    UPDATE error_logs SET resolved_at = now()
+    WHERE CAST(:resolve AS boolean) AND resolved_at IS NULL AND error_type <> 'LogicError'
+      AND submission_id IN (SELECT id FROM submissions WHERE session_id = CAST(:session_id AS uuid))
+    RETURNING id
+), sub AS (
+    INSERT INTO submissions (session_id, code, code_hash, expected_behaviour, course)
+    VALUES (CAST(:session_id AS uuid), :code, :code_hash, :expected, :course)
+    RETURNING id
+), err AS (
+    INSERT INTO error_logs (submission_id, error_type, message, line_number, code_snippet)
+    SELECT id, :error_type, :message, :line_number, :code_snippet FROM sub WHERE CAST(:has_error AS boolean)
+    RETURNING id
+)
+SELECT (SELECT id FROM sub) AS submission_id, (SELECT id FROM err) AS error_id,
+       (SELECT count(*) FROM resolved) AS resolved
+""")
 
 
 def _resolve(db: Session, session_id: str, *, include_logic: bool) -> None:
+    """Marks the session's open errors resolved, in one UPDATE (not one per error)."""
+    in_session = select(Submission.id).where(Submission.session_id == session_id)
     query = (
-        select(ErrorLog)
-        .join(Submission, ErrorLog.submission_id == Submission.id)
-        .where(Submission.session_id == session_id, ErrorLog.resolved_at.is_(None))
+        update(ErrorLog)
+        .where(ErrorLog.submission_id.in_(in_session), ErrorLog.resolved_at.is_(None))
+        .values(resolved_at=datetime.now(timezone.utc))
     )
     if not include_logic:
         query = query.where(ErrorLog.error_type != "LogicError")
-    now = datetime.now(timezone.utc)
-    for row in db.exec(query).all():
-        row.resolved_at = now
-        db.add(row)
+    db.execute(query)
 
 
 # === Logic errors and hints ===

@@ -218,6 +218,13 @@ It prints a table (hints passed, median and slowest seconds, redrafts) and
 writes every question side by side to `evals/speed-<model>.md`. Read those
 before switching: the checks catch leaks, not whether a question still helps.
 
+Every API request also logs its own time, e.g. `GET /api/student/sessions 200
+in 0.21 s`. Most of the time in the session routes and the Run button is
+round trips to the database (with Supabase, tens to hundreds of milliseconds
+each, depending on its region), so these keep them few: the login's role is
+remembered for 5 minutes, reads skip the BEGIN / ROLLBACK, and a run is saved
+in a single statement.
+
 ## Tests and eval
 
 ```bash
