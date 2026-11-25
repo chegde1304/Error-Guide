@@ -19,7 +19,10 @@ _BANNED_PHRASES = [
     r"\breplace\b",
     r"\bchange (?:it|this|that|the|\w+) to\b",
     r"\bdid you mean\b",
-    r"\btry (?:using|adding|changing|removing|writing)\b",
+    # "Try using isupper" hands over the fix; "try adding print(type(x))" is an experiment
+    # that lets the student see for themselves, which is exactly what a hint should do.
+    r"\btry (?:using|adding|writing)\b(?! (?:a |an |the |this |another |one )?(?:print|type|len|repr|dir)\b)",
+    r"\btry (?:changing|removing|replacing)\b",
     r"\bthe (?:correct|right) (?:method|function|name|way|value)\b",
     r"\bforgot to\b",
     r"\bfix\b",
@@ -57,9 +60,11 @@ def check_question(
 
     lowered = q.lower()
     for pattern in _BANNED_PHRASES:
-        if re.search(pattern, lowered):
+        m = re.search(pattern, lowered)
+        if m:
             problems.append(
-                f"It uses wording that instructs or reveals the fix (matched '{pattern.strip(chr(92) + 'b')}')."
+                f"It uses wording that instructs or reveals the fix (\"{m.group(0)}\"). Suggesting something "
+                "to print or inspect is fine; telling them what to change is not."
             )
 
     # Words the student already wrote on the failing line are fair to quote back.

@@ -83,3 +83,15 @@ def test_overflow_fallback_questions_pass_the_checks():
     from debugger.fallback import followup_fallback
     for q in (fallback_question(report), followup_fallback(report, 1)):
         assert check_question(q, giveaways=report.giveaways, code=code, student_line_text=report.line_text) == []
+
+
+@pytest.mark.parametrize("q, ok", [
+    ("Look at line 2. Try adding print(type(x)) on a new line above line 2 and run it. What does it show?", True),
+    ("On line 2, try adding a print of x first. What does it show?", True),
+    ("On line 2, try using len(word) to check. What number do you get?", True),
+    ("On line 2, try using an int for x. Does that work?", False),
+    ("On line 2, try changing x. Does that work?", False),
+])
+def test_suggesting_an_experiment_is_allowed_but_suggesting_the_change_is_not(q, ok):
+    problems = check_question(q, giveaways=set(), code="x = 10.0\nprint(x ** 1000)\n", max_words=60)
+    assert (problems == []) == ok, problems
