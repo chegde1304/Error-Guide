@@ -34,13 +34,13 @@ def test_execute_success(client):
     assert body["stdout"] == "hi\n" and body["error"] is None and not body["timed_out"]
 
 
-def test_execute_error_runs_through_piston_and_hides_suggestion(client):
+def test_execute_error_shows_pythons_message_as_is(client):
     r = client.post("/api/execute", json={"code": ISVOWEL, "stdin": "a\n", "language": "Python"})
     err = r.json()["error"]
     assert err["error_type"] == "AttributeError"
     assert err["line_number"] == 2
     assert err["code_snippet"] == "if word.isvowel():"
-    assert err["message"] == "'str' object has no attribute 'isvowel'"
+    assert err["message"].startswith("'str' object has no attribute 'isvowel'. Did you mean: 'is")
     assert err["friendly_title"] == "This string has nothing called isvowel"
     assert "line 2" in err["friendly_message"] and "islower" not in err["friendly_message"]
 

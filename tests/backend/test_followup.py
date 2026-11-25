@@ -79,11 +79,13 @@ def test_answer_cannot_name_the_fix_unless_the_student_did():
     assert result.source == "model" and result.text == ok
 
 
-def test_lowercase_spelling_in_reply_does_not_unlock_the_capitalised_fix():
-    leak = "On line 1, Python only knows True, so true is unknown. Change line 1 and run it again."
+def test_name_shown_in_pythons_message_may_be_used():
+    # Python's message in the Output tab already says "Did you mean: 'True'?", so saying True
+    # is quoting what the student can see, not a leak.
+    text = "On line 1, Python only knows True, so true is unknown. Change line 1 and run it again."
     result, _ = follow(TRUE, [("On line 1 where is true created?", "true is a boolean")],
-                       [draft("found_it", "answer", leak, giveaways=["True"], cause_line=1)] * 2, stdin="")
-    assert result.source == "fallback"
+                       [draft("found_it", "answer", text, giveaways=["True"], cause_line=1)], stdin="")
+    assert result.source == "model"
 
 
 def test_repeated_question_is_rejected():
@@ -193,21 +195,15 @@ def test_text_the_student_can_see_is_not_flagged():
     assert check_question(q, giveaways={"abs"}, code=code, visible_text=visible) == []
 
 
-def test_hidden_did_you_mean_is_still_off_limits_and_the_model_is_told():
-    # From the log: the hint pointed at the error message's "Did you mean" hint, but the Output
-    # tab hides that suggestion, so the student would be sent looking for something they can't see.
-    rejected = ("That's okay, it's easy to miss a letter in a name like this. Look closely at the word right "
-                "after math. on line 2 and read it letter by letter. Does it have the same letters, in the same "
-                "order, as the name in the error message's Did you mean hint?")
-    better = ("That's okay, it's easy to miss a letter in a name like this. Look closely at the word right after "
-              "math. on line 2. Is that name really one of the things the math module contains?")
-    result, client = follow(MATH, [("On line 2, does math really contain sqroot?", "i dont know")],
-                            [draft("unsure", "question", rejected, giveaways=("sqrt",)),
-                             draft("unsure", "question", better, giveaways=("sqrt",))], stdin="")
-    assert result.text == better and "did you mean" in str(result.internal["rejected"]).lower()
-    user = client.calls[0]["messages"][0]["content"]
-    assert "<student_sees>" in user and "module 'math' has no attribute 'sqroot'" in user
-    assert "Did you mean" not in user.split("<student_sees>")[1]
+def test_hint_may_point_at_the_did_you_mean_in_the_output_tab():
+    # From the log: this was rejected for "did you mean", but the Output tab shows Python's
+    # full message, suggestion included, so pointing at it is fine.
+    hint = ("That's okay, it's easy to miss a letter in a name like this. Look closely at the word right "
+            "after math. on line 2 and read it letter by letter. Does it have the same letters, in the same "
+            "order, as the name in the error message's Did you mean hint?")
+    result, _ = follow(MATH, [("On line 2, does math really contain sqroot?", "i dont know")],
+                       [draft("unsure", "question", hint, giveaways=("sqrt",))], stdin="")
+    assert result.source == "model" and result.text == hint
 
 
 def test_visible_did_you_mean_would_be_allowed():

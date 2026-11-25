@@ -34,7 +34,7 @@ from app.student_sessions import router as student_sessions_router
 from debugger.analysis import analyse
 from debugger.explain import explain
 from debugger.followup import followup_for_run
-from debugger.hints import hint_for_run, strip_suggestion
+from debugger.hints import hint_for_run
 from debugger.logic import CATEGORY_LABELS, compare_output, describe_difference
 from debugger.runner import RunResult, SandboxUnavailable, run_student_code
 
@@ -69,7 +69,7 @@ app.include_router(dashboard_router)
 
 class ExecutionError(BaseModel):
     error_type: str
-    message: str  # Python's own message, without its "Did you mean" suggestion
+    message: str  # Python's own message, exactly as Python wrote it
     line_number: int | None
     code_snippet: str | None
     # The same error in plain English for beginners (debugger/explain.py).
@@ -201,8 +201,8 @@ async def execute(req: ExecuteRequest) -> ExecutionResponse:
         friendly = explain(report)
         error = ExecutionError(
             error_type=report.error_type or "Error",
-            # Python's "Did you mean: 'x'?" is the answer, so it is held back at stage 1.
-            message=strip_suggestion(report.message) or "",
+            # Shown as is in the Output tab, including any "Did you mean" suggestion.
+            message=report.message or "",
             line_number=report.line,
             code_snippet=report.line_text,
             friendly_title=friendly.title,

@@ -50,8 +50,9 @@ student code ─► runner.py ─► analysis.py ─► hints.py ─────
    words (from the analysis *and* the model). A failing question is sent back
    once with the reasons; if it fails again, or the API is unavailable,
    **fallback.py** gives a safe rule-based question.
-6. The student never sees Python's "Did you mean: 'islower'?" line at stage 1,
-   since that is the answer.
+6. The Output tab shows Python's message exactly as Python wrote it, including
+   any "Did you mean: 'islower'?" suggestion. Anything on screen there may be
+   quoted by a hint without tripping the guardrails (`visible_text`).
 
 The prompt is in `debugger/prompts.py` (`PROMPT_VERSION = "stage1-v1"`).
 

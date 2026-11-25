@@ -257,11 +257,7 @@ def logic_giveaway_problems(text: str, giveaways: set[str], allowed: str) -> lis
 
 
 def visible_error_text(error_type: str | None, message: str | None) -> str:
-    """The error line exactly as the Output tab shows it: Python's message without its
-    "Did you mean" suggestion, which the app holds back because it is the answer."""
-    from .hints import strip_suggestion
-
+    """The error line exactly as the Output tab shows it (Python's full message)."""
     if not error_type:
         return ""
-    msg = strip_suggestion(message) or ""
-    return f"{error_type}: {msg}" if msg else error_type
+    return f"{error_type}: {message}" if message else error_type

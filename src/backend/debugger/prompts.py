@@ -65,7 +65,6 @@ def build_user_message(code: str, report: ErrorReport, retry_feedback: str | Non
         f"<student_code>\n{numbered_code(code)}\n</student_code>",
         f"<error_output>\n{report.traceback.strip() or (report.message or '')}\n</error_output>",
         f"<error_summary>\ntype: {report.error_type}\nmessage: {report.message}\nwhere Python stopped: {where}\n</error_summary>",
-        *_what_student_sees(report),
         f"<verified_facts>\n{facts}\n</verified_facts>",
     ]
     if retry_feedback:
@@ -196,7 +195,6 @@ def build_followup_message(
         what = [
             f"<error_output>\n{report.traceback.strip() or (report.message or '')}\n</error_output>",
             f"<error_summary>\ntype: {report.error_type}\nmessage: {report.message}\nwhere Python stopped: {where}\n</error_summary>",
-        *_what_student_sees(report),
         ]
     parts = [
         f"<student_code>\n{numbered_code(code)}\n</student_code>",
@@ -276,17 +274,3 @@ def build_logic_message(code: str, report: ErrorReport, retry_feedback: str | No
     parts.append("Write the first hint for this student.")
     return "\n\n".join(parts)
 
-
-def _what_student_sees(report: ErrorReport) -> list[str]:
-    """When Python added a suggestion, tell the model the student can't see it, so it never
-    sends them looking for a "Did you mean" line that isn't on their screen."""
-    from .guardrails import visible_error_text
-
-    visible = visible_error_text(report.error_type, report.message)
-    if not report.message or visible.endswith(report.message):
-        return []
-    return [
-        f"<student_sees>\nThe student's Output tab shows only: {visible}\nPython's own suggestion at the end "
-        "of the message is hidden from them because it is the answer. Do not mention it or refer to it. "
-        "Anything they can see may be quoted.\n</student_sees>"
-    ]
