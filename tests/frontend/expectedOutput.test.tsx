@@ -123,6 +123,9 @@ const runCode = async (user: ReturnType<typeof userEvent.setup>) => {
 
 const expectedTab = () => screen.queryByRole("tab", { name: /Expected behaviour/ });
 
+// The session and saved error a logic hint is recorded under (no database here).
+const SAVED = { session_id: expect.any(String), error_id: undefined };
+
 describe("expected behaviour", () => {
   beforeEach(() => {
     mockEmptySessionHistory();
@@ -179,7 +182,7 @@ describe("expected behaviour", () => {
     expect((check as HTMLButtonElement).disabled).toBe(true);
     await user.type(screen.getByLabelText("Expected output"), "15");
     await user.click(check);
-    expect(mockCheckOutput).toHaveBeenCalledWith(CODE, "10\n", "15");
+    expect(mockCheckOutput).toHaveBeenCalledWith(CODE, "10\n", "15", expect.any(String), undefined);
 
     const box = await screen.findByRole("alert");
     expect(within(box).getByText(differs.title)).toBeTruthy();
@@ -187,7 +190,7 @@ describe("expected behaviour", () => {
 
     await user.click(screen.getByRole("button", { name: /Give me a hint/ }));
     expect(await screen.findByText(hint.question)).toBeTruthy();
-    expect(mockGetStage1Hint).toHaveBeenCalledWith(CODE, "", finished, "15");
+    expect(mockGetStage1Hint).toHaveBeenCalledWith(CODE, "", finished, "15", SAVED);
     expect(screen.getByText("Looks like an off-by-one mistake")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Look at line 2" })).toBeTruthy();
 
@@ -199,6 +202,7 @@ describe("expected behaviour", () => {
       finished,
       [{ question: hint.question, reply: "idk" }],
       "15",
+      SAVED,
     );
   });
 
@@ -235,7 +239,7 @@ describe("expected behaviour", () => {
     mockExecuteCode.mockResolvedValue({ ...finished, stdout: "15\n" });
     await user.click(screen.getByRole("button", { name: "Run" }));
     expect(await screen.findByText("Your output matches what you expected")).toBeTruthy();
-    expect(mockCheckOutput).toHaveBeenLastCalledWith(expect.any(String), "15\n", "15");
+    expect(mockCheckOutput).toHaveBeenLastCalledWith(expect.any(String), "15\n", "15", expect.any(String), undefined);
     expect(screen.queryByText(hint.question)).toBeNull();
     await user.click(screen.getByRole("tab", { name: /Expected behaviour/ }));
     expect((screen.getByLabelText("Expected output") as HTMLTextAreaElement).value).toBe("15");
@@ -261,6 +265,9 @@ describe("expected behaviour", () => {
     expect(expectedTab()).toBeNull();
     expect(mockCheckOutput).toHaveBeenCalledTimes(1);
     await user.click(screen.getByRole("button", { name: /Give me a hint/ }));
-    expect(mockGetStage1Hint).toHaveBeenLastCalledWith(expect.any(String), "", crash);
+    expect(mockGetStage1Hint).toHaveBeenLastCalledWith(expect.any(String), "", crash, undefined, {
+      session_id: expect.any(String),
+      error_id: null,
+    });
   });
 });

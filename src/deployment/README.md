@@ -23,6 +23,9 @@ covers the pieces in this folder.
 | `PISTON_URL` | Backend | Set by compose to `http://piston:2000`. Outside Docker, `http://localhost:2000` or the sandbox VM. Unset runs code in a local subprocess (development only) |
 | `PISTON_PYTHON_VERSION` | Backend | Optional, default `3.12.0` |
 | `ALLOWED_ORIGINS` | Backend | Frontend addresses allowed by CORS, comma-separated. Default `http://localhost:5173` |
+| `DATABASE_URL` | Backend | Optional. Supabase Postgres connection string (Settings > Database). Saves runs, hints and sessions, and serves the instructor dashboard. Unset: nothing is saved |
+| `SUPABASE_URL` | Backend | The Supabase project address, to check logins. Compose copies it from `VITE_SUPABASE_URL` |
+| `SUPABASE_JWT_SECRET` | Backend | Only for a Supabase project still on the legacy HS256 JWT secret |
 | `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` | Frontend | The Supabase project used for student and instructor logins |
 | `VITE_API_URL` | Frontend, production only | The deployed API's address |
 
@@ -32,9 +35,16 @@ The same shape as the team's deployment still fits: the frontend on Vercel
 (`src/frontend/vercel.json`), the API as a Vercel Python function
 (`src/backend/vercel.json`, routes everything to `app/main.py`), and Piston on a
 VM, because it needs a privileged container. Set `PISTON_URL`,
-`DEBUGGER_PROVIDER`, the matching API key and `ALLOWED_ORIGINS` on the API project, and
-`VITE_API_URL` on the frontend project. The API no longer needs the database
-or Groq variables. This production path has not been deployed or tested yet.
+`DEBUGGER_PROVIDER`, the matching API key, `ALLOWED_ORIGINS`, `DATABASE_URL`
+(the pooler connection string, port 6543) and `SUPABASE_URL` on the API project,
+and `VITE_API_URL` on the frontend project. The API no longer needs the Groq
+variables. This production path has not been deployed or tested yet.
+
+## Database
+
+The tables are the team's (`src/database/schema/`, already in the shared
+Supabase project). Run each file in `src/database/migrations/` once, in order,
+in the Supabase SQL Editor before deploying the backend that needs it.
 
 ## Troubleshooting
 
@@ -46,3 +56,6 @@ or Groq variables. This production path has not been deployed or tested yet.
 | Every hint is phrased the same way for an error type | The key for `DEBUGGER_PROVIDER` is missing or invalid, or the Gemini free-tier daily limit is used up, so the fallback is used. A failed model call is logged as a warning by the API |
 | The frontend fails with `Failed to resolve import` after pulling | Run `docker compose -f src/deployment/docker-compose.yml up -d --build --force-recreate -V frontend` |
 | The browser console shows a CORS error | Add the frontend's address to `ALLOWED_ORIGINS` |
+| Session history says "Saving is not set up on this server" | `DATABASE_URL` is not set on the backend |
+| Session history or the dashboard says "Please log in again" | The token could not be checked: `SUPABASE_URL` is wrong or missing, or the project uses the legacy JWT secret and `SUPABASE_JWT_SECRET` is not set |
+| Saving fails with `column "expected_output" does not exist` | Run `src/database/migrations/001_expected_output.sql` in the Supabase SQL Editor |

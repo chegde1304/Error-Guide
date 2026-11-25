@@ -87,6 +87,9 @@ const hint: Stage1Hint = {
   source: "model",
 };
 
+// The session and saved error each hint is recorded under (no database here).
+const SAVED = { session_id: expect.any(String), error_id: null };
+
 const runCode = async (user: ReturnType<typeof userEvent.setup>) => {
   await user.type(screen.getByLabelText("Code editor"), CODE.replaceAll("[", "[["));
   await user.type(screen.getByLabelText("Program input"), "a");
@@ -120,11 +123,12 @@ describe("stage 1 hint", () => {
       "Python",
       expect.any(String),
       "a",
+      "",
     );
     await user.click(await screen.findByRole("button", { name: /Give me a hint/ }));
 
     expect(await screen.findByText(hint.question)).toBeTruthy();
-    expect(mockGetStage1Hint).toHaveBeenCalledWith(CODE, "a", crash);
+    expect(mockGetStage1Hint).toHaveBeenCalledWith(CODE, "a", crash, undefined, SAVED);
     expect(screen.getByRole("button", { name: "Look at line 2" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Give me a hint/ })).toBeNull();
     // The student can answer it for a follow-up, but nothing is sent until they do.
@@ -170,7 +174,7 @@ describe("stage 1 hint", () => {
     expect(screen.getByText("line 2 looks odd")).toBeTruthy();
     expect(mockGetFollowUpHint).toHaveBeenLastCalledWith(CODE, "a", crash, [
       { question: hint.question, reply: "line 2 looks odd" },
-    ]);
+    ], undefined, SAVED);
 
     // Enter sends the next reply, with the whole conversation so far.
     await user.type(screen.getByPlaceholderText(/Reply to the question/), "isvowel isnt a string method{Enter}");
@@ -178,7 +182,7 @@ describe("stage 1 hint", () => {
     expect(mockGetFollowUpHint).toHaveBeenLastCalledWith(CODE, "a", crash, [
       { question: hint.question, reply: "line 2 looks odd" },
       { question: followUp.text, reply: "isvowel isnt a string method" },
-    ]);
+    ], undefined, SAVED);
     expect(screen.getByText(/HINT 3: WHAT'S GOING ON/)).toBeTruthy();
     // An answer ends the hints for this run.
     expect(screen.queryByPlaceholderText(/Reply to the question/)).toBeNull();
@@ -235,7 +239,7 @@ describe("stage 1 hint", () => {
     await screen.findByRole("button", { name: /Give me a hint/ });
     await user.type(screen.getByLabelText("Code editor"), "# edited");
     await user.click(screen.getByRole("button", { name: /Give me a hint/ }));
-    expect(mockGetStage1Hint).toHaveBeenCalledWith(CODE, "a", crash);
+    expect(mockGetStage1Hint).toHaveBeenCalledWith(CODE, "a", crash, undefined, SAVED);
   });
 
   it("clears the hint when the code is run again", async () => {

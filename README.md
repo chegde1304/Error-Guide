@@ -14,6 +14,7 @@ src/
                 with the chat replaced by the hint panel
   deployment/   docker-compose: frontend, backend, Piston sandbox. The team's deployment,
                 with the backend service switched to the new API
+  database/     the team's Supabase tables (schema/) and the changes since (migrations/)
 tests/
   backend/      pytest: analysis, guardrails, hint flow, API routes
   frontend/     vitest: the hint panel in the Student View
@@ -35,8 +36,10 @@ docker compose -f src/deployment/docker-compose.yml up --build
 | piston | http://localhost:2000, prepared by the one-shot `piston-setup` job |
 
 Logins still go through the team's Supabase project (`VITE_SUPABASE_URL`,
-`VITE_SUPABASE_ANON_KEY`). Without a model key the app works, but hints come
-from the rule-based fallback.
+`VITE_SUPABASE_ANON_KEY`). Set `DATABASE_URL` to the same project's Postgres
+connection string to save sessions and fill the instructor dashboard; run the
+files in `src/database/migrations/` in its SQL Editor first. Without a model
+key the app works, but hints come from the rule-based fallback.
 
 ### Choosing the model
 
@@ -100,19 +103,26 @@ cd src/frontend && npm ci && npm run dev
 ## Tests
 
 ```bash
-python -m pytest -q tests/backend        # 220 tests, from the project root (needs src/backend/requirements.txt)
-cd src/frontend && npx vitest run        # 14 tests in tests/frontend (needs npm ci first)
+python -m pytest -q tests/backend        # 221 tests, from the project root (needs src/backend/requirements.txt)
+TEST_DATABASE_URL=postgresql://... python -m pytest -q tests/backend   # 247, with the 26 database tests (scratch Postgres 15+, wiped)
+cd src/frontend && npx vitest run        # 20 tests in tests/frontend (needs npm ci first)
 cd src/backend && python -m evals.run_eval   # live: 18 common bugs through the chosen model, needs its key
 cd src/backend && python -m evals.run_logic_eval   # live: 27 logic-error programs, checks the kind of mistake and line
 ```
 
+## Saved sessions and the instructor dashboard
+
+With `DATABASE_URL` set, the backend saves to the team's Supabase tables again
+(details in the [backend README](src/backend/README.md#database-saved-sessions-and-the-instructor-dashboard)):
+
+- **Session history** lists, continues, renames and deletes each student's
+  sessions. Continuing brings back the code, the program input, the last run,
+  the expected output, and the hint conversation about that run.
+- **Instructor dashboard**: cohort error counts, outcomes and the AI insight per
+  error type, now behind an instructor login. Wrong output shows up as
+  `LogicError` (with the kind of mistake), endless loops as `Timeout`.
+
 ## Not covered by the new backend yet
 
-The new API only has the routes stage 1 needs. These parts of the frontend
-call routes it does not have, so they show their error states:
-
-- **Saved sessions**: the session history page says it could not load
-  sessions, and code is not saved between visits. Starting a new session works.
-- **Instructor dashboard**: cohort analytics and AI insights do not load.
 - **Java and JavaScript courses**: the API answers "Only Python code can be
   run for now."
