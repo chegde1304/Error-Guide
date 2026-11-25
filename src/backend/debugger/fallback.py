@@ -197,3 +197,156 @@ def _empty_iterable_question(report: ErrorReport, line: str, turn: int) -> str:
                 "Do both lines print the same number?")
     return (f"Look at how {name} is made on line {d['one_pass_line']}. Is it a list that keeps its values, "
             "or something that hands them out one at a time?")
+
+
+# ---- Logic errors (logic.py): the program ran but printed something unexpected ------
+
+
+def _quote(text: str, limit: int = 50) -> str:
+    text = text.strip()
+    return text if len(text) <= limit else text[: limit - 3].rstrip() + "..."
+
+
+def _difference(report: ErrorReport) -> str:
+    if report.details.get("category") == "missing_return":
+        return "Your program printed None where you expected a value."
+    gap = report.details.get("gap")
+    if gap and gap["kind"] == "missing":
+        return f"Your output is missing the line \"{_quote(gap['text'], 30)}\"."
+    if gap:
+        return f"Your output has an extra line, \"{_quote(gap['text'], 30)}\"."
+    c = report.details.get("comparison") or {}
+    e, a = c.get("expected_line"), c.get("actual_line")
+    if len(c.get("number_pairs") or []) == 1:
+        # Quote the two numbers exactly as they were printed and typed.
+        nums = re.compile(r"-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?")
+        diff = [(x, y) for x, y in zip(nums.findall(e), nums.findall(a)) if float(x) != float(y)]
+        if len(diff) == 1:
+            return f"Your output shows {diff[0][1]} where you expected {diff[0][0]}."
+    if e is not None and a is not None:
+        return f"Your output shows \"{_quote(a, 30)}\" where you expected \"{_quote(e, 30)}\"."
+    if e is not None:
+        return f"Your output is missing the line \"{_quote(e, 30)}\"."
+    if a is not None:
+        return f"Your output has an extra line, \"{_quote(a, 30)}\"."
+    return "Your output is not what you expected."
+
+
+def _code(report: ErrorReport) -> str:
+    """The cause line as the student wrote it, in quotes, without a trailing colon."""
+    return f"\"{_quote((report.line_text or '').strip().rstrip(':'))}\""
+
+
+def _function_at(report: ErrorReport) -> str | None:
+    """The function defined on the cause line or the nearest one above it."""
+    lines = (report.code or "").splitlines()[: report.line or 0]
+    for text in reversed(lines):
+        m = re.match(r"\s*def (\w+)", text)
+        if m:
+            return m.group(1)
+    m = re.search(r"^def (\w+)", report.code or "", flags=re.MULTILINE)
+    return m.group(1) if m else None
+
+
+def _while_test(report: ErrorReport) -> str | None:
+    m = re.match(r"\s*while (.+?):?\s*$", report.line_text or "")
+    return m.group(1) if m else None
+
+
+def logic_fallback_question(report: ErrorReport) -> str:
+    """Stage 1 for a logic error, when the model is unavailable."""
+    cat = report.details.get("category", "other")
+    diff = _difference(report)
+    n = report.line
+    if cat == "off_by_one" and n:
+        test = _while_test(report)
+        if test:
+            return (f"{diff} On line {n} the loop keeps going while \"{_quote(test)}\". What is the last value "
+                    "it runs with, and is that the last one you wanted?")
+        if not re.match(r"\s*for\b", report.line_text or "") and "[" in (report.line_text or ""):
+            return (f"{diff} On line {n} you wrote {_code(report)}. Which position does that pick, counting "
+                    "from 0, and what is at that position?")
+        return (f"{diff} On line {n} you wrote {_code(report)}. What are the first and last values that "
+                "actually go through it?")
+    if cat == "recursion_base_case" and n:
+        fn = _function_at(report) or "your function"
+        return (f"{diff} On line {n}, {fn} stops calling itself. What does it give back for that smallest "
+                "case, and how does that value feed into the bigger answers?")
+    if cat == "missing_return" and n:
+        fn = _function_at(report) or "your function"
+        return (f"{diff} When {fn} on line {n} finishes, what value does it hand back to the line that "
+                "called it?")
+    if cat == "calculation" and n:
+        return (f"{diff} Work out line {n}, {_code(report)}, by hand with your program's values, in the "
+                "order Python does it. What number do you get?")
+    return f"{diff} Which line of your code makes that part of the output, and what values does it use when it runs?"
+
+
+def logic_followup_fallback(report: ErrorReport, turn: int) -> str:
+    cat = report.details.get("category", "other")
+    n = report.line
+    line = f"line {n}" if n else "your loop"
+    if cat == "off_by_one":
+        if turn <= 1:
+            return (f"Put a print of the loop variable as the first line inside the loop on {line}. Which values "
+                    "get printed, and is one missing or extra at the start or the end?")
+        return (f"Compare the values printed with the ones you need. What would {line} need to reach "
+                "for that value to be included or left out?")
+    if cat == "recursion_base_case":
+        fn = _function_at(report) or "the function"
+        if turn <= 1:
+            return (f"Work out {fn} by hand for the smallest input, the one that reaches {line}. What does it "
+                    "return there, and what does the call just above it then return?")
+        return (f"Add a print at the start of {fn} that shows its argument. On the last call, what is the "
+                "argument, and is that the smallest case you meant to stop at?")
+    if cat == "missing_return":
+        fn = _function_at(report) or "the function"
+        if turn <= 1:
+            return (f"Inside {fn}, the answer is worked out and stored. After that line, does anything send it "
+                    "back out of the function?")
+        return (f"Add a print as the last line inside {fn} that shows the value it works out. If that prints "
+                f"the right number, what happens to the number when {fn} finishes?")
+    if cat == "calculation":
+        if turn <= 1:
+            return (f"Just before {line}, print each variable used on that line. Using those values, which part "
+                    "of the calculation gives a different number from the one you'd work out yourself?")
+        return (f"Split {line} into smaller steps, one operation per line, printing each result. Which step "
+                "first gives a number you didn't expect?")
+    return ("Add a print of each variable just before the line that prints the wrong value. Which value is "
+            "the first one that isn't what you expected?")
+
+
+# Without a model, a reply that names the kind of mistake counts as found.
+_LOGIC_FOUND = {
+    "off_by_one": r"off[ -]by[ -]one|one (?:too )?(?:many|more|less|fewer|short|extra)|too (?:early|soon|far)|"
+                  r"(?:doesn'?t|does not|not) (?:include|reach|count)|stops? (?:one )?before",
+    "recursion_base_case": r"base case|smallest case|stop(?:s|ping)? (?:case|condition)",
+    "calculation": r"order of|brackets?|parenthes|precedence|integer division|//|divides? first|wrong (?:formula|number)",
+    "missing_return": r"\breturn",
+}
+
+
+def logic_reply_found_it(report: ErrorReport, reply: str) -> bool:
+    pattern = _LOGIC_FOUND.get(report.details.get("category", ""))
+    return bool(pattern and re.search(pattern, reply, flags=re.IGNORECASE))
+
+
+def logic_explanation(report: ErrorReport) -> str:
+    """Plain-English answer for the last follow-up, without writing the fix."""
+    cat = report.details.get("category", "other")
+    n = report.line
+    at = f"line {n}" if n else "your code"
+    if cat == "off_by_one":
+        tail = " Remember that range stops just before its end value." if "range(" in (report.line_text or "") else ""
+        return (f"This is an off-by-one mistake: the loop on {at} runs one step too few or too many, or starts "
+                f"one step off, so one value is left out or added.{tail}")
+    if cat == "recursion_base_case":
+        return (f"This comes from the base case on {at}: where the function stops calling itself, it returns the "
+                "wrong value or stops at the wrong point, and every bigger answer is built from that value.")
+    if cat == "missing_return":
+        return (f"The function on {at} works out the answer but never hands it back, so the line that calls it "
+                "gets None, which is what Python gives back when a function has no return value.")
+    if cat == "calculation":
+        return (f"This is a calculation mistake on {at}: with your program's values, the formula Python works out "
+                "is not the one you meant. Check the order Python does each step, and the numbers you used.")
+    return f"Your program does something slightly different from what you meant around {at}."

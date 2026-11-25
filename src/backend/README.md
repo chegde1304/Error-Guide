@@ -91,6 +91,39 @@ questions). One retry with the checker's reasons, then a rule-based response
 (`followup_fallback` in `fallback.py`): a more concrete question per error
 type, or an answer when the reply names the fix or it is the last turn.
 
+## Logic errors: the program runs, but prints the wrong thing
+
+`debugger/logic.py`. When a run finishes without crashing, the student can type
+the output they expected. `POST /api/check-output` compares it with what the
+program printed (line by line, ignoring trailing spaces, blank lines at either
+end and the text of `input()` prompts) and says where they first differ, with
+no model call.
+
+When they differ, **Give me a hint** sends `expected` with the usual stage 1
+and stage 2 requests. `analyse_logic` then builds a report like a crash
+report, with kind `logic`:
+
+- **Verified facts** from the code and both outputs: the first line that
+  differs, one line missing or extra, numbers off by one, which function calls
+  itself and what it returns when it stops, what each `range()` and `while`
+  goes through, how Python groups `a + b / 2`, `//` dropping decimals, a
+  function with no `return` value.
+- **A first guess at the kind of mistake** from those clues: `off_by_one`,
+  `recursion_base_case`, `calculation`, `missing_return` or `other`. The model
+  (`LOGIC_SYSTEM_PROMPT`, kept short for Haiku) makes the final call and
+  returns it as `category`, shown to the student as a label on the hint.
+
+The question follows the same rules and checks as for crashes, plus two more
+for logic errors, where the fix is usually tiny: it may not write code that
+isn't in the student's program (`range(1, 6)`, `i <= 10`; `print(...)`
+experiments are fine), and short giveaways like a range limit or an operator
+are checked too. Follow-ups reuse stage 2 with the expected and actual output
+in place of the traceback. Without a model, `logic_fallback_question` and
+`logic_followup_fallback` ask a question per kind of mistake.
+
+`python -m evals.run_logic_eval` runs the 27 sample programs in
+`evals/logic_cases.py` through the chosen model and checks the category and line.
+
 ## Run it
 
 The full stack (this API, the Error Guide frontend and the Piston sandbox) is
@@ -110,8 +143,9 @@ Routes (`app/main.py`):
 | --- | --- |
 | `GET /health` | `{"status": "ok"}` |
 | `POST /api/execute` | `{code, stdin?, language?}` → runs it in Piston, returns stdout, stderr and the parsed error: Python's message (suggestions removed) plus `friendly_title` / `friendly_message` in plain English |
-| `POST /api/hints/stage1` | `{code, stdin, execution}` (the run the student already has) → `{question, error_type, error_line, cause_line, source}` |
-| `POST /api/hints/followup` | `{code, stdin, execution, turns: [{question, reply}, ...]}` (stage 1 question first, last reply is the new one) → `{kind: "question" \| "answer", text, assessment, cause_line, turn, final, source}` |
+| `POST /api/hints/stage1` | `{code, stdin, execution, expected?}` (the run the student already has; `expected` for a logic error) → `{question, error_type, error_line, cause_line, source, category?, category_label?}` |
+| `POST /api/hints/followup` | `{code, stdin, execution, turns: [{question, reply}, ...], expected?}` (stage 1 question first, last reply is the new one) → `{kind: "question" \| "answer", text, assessment, cause_line, turn, final, source}` |
+| `POST /api/check-output` | `{code, stdout, expected}` → `{matches, title, message, first_diff, expected_line, actual_line}` |
 
 ## Tests and eval
 
@@ -130,6 +164,7 @@ leaks, not whether a question is genuinely helpful.
 
 ## Not done yet
 
-- Stages 2+ (more direct hints) and logic errors that do not crash.
+- Logic errors are only found when the student types the output they
+  expected; there is no test-case or instructor-supplied expected output yet.
 - The local subprocess runner (used when `PISTON_URL` is unset) is not a
   security sandbox; deployments use Piston.

@@ -4,6 +4,8 @@ Routes:
   GET  /health             liveness check
   POST /api/execute        run the student's code in the sandbox
   POST /api/hints/stage1   one leading question for the error in that run
+  POST /api/hints/followup stage 2: respond to the student's reply to a hint
+  POST /api/check-output   compare a finished run's output with what the student expected
 
 Run locally:  uvicorn app.main:app --reload --port 8000
 """
@@ -22,6 +24,7 @@ from debugger.analysis import analyse
 from debugger.explain import explain
 from debugger.followup import followup_for_run
 from debugger.hints import hint_for_run, strip_suggestion
+from debugger.logic import CATEGORY_LABELS, compare_output, describe_difference
 from debugger.runner import RunResult, SandboxUnavailable, run_student_code
 
 # Uvicorn only sets up its own loggers; without this the debugger's messages
@@ -33,6 +36,7 @@ logging.basicConfig(
 log = logging.getLogger("debugger.api")
 MAX_CODE_CHARS = 20_000
 MAX_STDIN_CHARS = 5_000
+MAX_EXPECTED_CHARS = 5_000
 
 app = FastAPI(title="Error Guide API - progressive hints")
 app.add_middleware(
@@ -89,6 +93,24 @@ class Stage1Request(BaseModel):
     code: str = Field(max_length=MAX_CODE_CHARS)
     stdin: str = Field(default="", max_length=MAX_STDIN_CHARS)
     execution: RunForHint
+    # The output the student expected. When the run finished but printed something
+    # else, the hint is about that logic error.
+    expected: str | None = Field(default=None, max_length=MAX_EXPECTED_CHARS)
+
+
+class CheckOutputRequest(BaseModel):
+    code: str = Field(max_length=MAX_CODE_CHARS)  # to drop input() prompts from the output
+    stdout: str = Field(max_length=50_000)
+    expected: str = Field(max_length=MAX_EXPECTED_CHARS)
+
+
+class CheckOutputResponse(BaseModel):
+    matches: bool
+    title: str
+    message: str
+    first_diff: int | None  # 1-based output line where they first differ
+    expected_line: str | None
+    actual_line: str | None
 
 
 class HintTurn(BaseModel):
@@ -102,6 +124,7 @@ class FollowUpRequest(BaseModel):
     execution: RunForHint
     # Every question asked so far (the stage 1 question first) with the student's reply.
     turns: list[HintTurn] = Field(min_length=1, max_length=10)
+    expected: str | None = Field(default=None, max_length=MAX_EXPECTED_CHARS)
 
 
 class FollowUpResponse(BaseModel):
@@ -120,6 +143,10 @@ class Stage1Response(BaseModel):
     error_line: int | None
     cause_line: int | None
     source: str  # "model" or "fallback"
+    # Logic errors only: the kind of mistake, e.g. "off_by_one", and how it is named to the
+    # student, e.g. "an off-by-one mistake" (shown as "Looks like an off-by-one mistake").
+    category: str | None = None
+    category_label: str | None = None
 
 
 # ---- Routes ----------------------------------------------------------------------
@@ -176,7 +203,7 @@ async def stage1_hint(req: Stage1Request) -> Stage1Response:
         returncode=req.execution.exit_code,
         timed_out=req.execution.timed_out,
     )
-    hint = await run_in_threadpool(hint_for_run, run)
+    hint = await run_in_threadpool(hint_for_run, run, None, req.expected)
     if hint.status != "hint" or not hint.question:
         raise HTTPException(422, "This run has no error to give a hint about.")
     # Internal analysis (root cause, misconception, giveaways) is for teachers and
@@ -188,7 +215,18 @@ async def stage1_hint(req: Stage1Request) -> Stage1Response:
         error_line=hint.error_line,
         cause_line=hint.cause_line,
         source=hint.source or "fallback",
+        category=hint.category,
+        category_label=CATEGORY_LABELS.get(hint.category) if hint.category else None,
     )
+
+
+@app.post("/api/check-output", response_model=CheckOutputResponse)
+def check_output(req: CheckOutputRequest) -> CheckOutputResponse:
+    """Compare what a finished run printed with what the student expected. No model, no run."""
+    cmp = compare_output(req.stdout, req.expected, req.code)
+    title, message = describe_difference(cmp)
+    return CheckOutputResponse(matches=cmp.matches, title=title, message=message, first_diff=cmp.first_diff,
+                               expected_line=cmp.expected_line, actual_line=cmp.actual_line)
 
 
 @app.post("/api/hints/followup", response_model=FollowUpResponse)
@@ -203,7 +241,7 @@ async def followup_hint(req: FollowUpRequest) -> FollowUpResponse:
         timed_out=req.execution.timed_out,
     )
     turns = [(t.question, t.reply.strip()) for t in req.turns]
-    result = await run_in_threadpool(followup_for_run, run, turns)
+    result = await run_in_threadpool(followup_for_run, run, turns, None, req.expected)
     if result is None:
         raise HTTPException(422, "This run has no error to give a hint about.")
     log.info("stage2 %s", result.to_dict())

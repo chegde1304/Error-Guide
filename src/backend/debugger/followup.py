@@ -29,12 +29,13 @@ from pydantic import BaseModel, Field
 
 from .analysis import ErrorReport, analyse
 from .explain import explain
-from .fallback import followup_fallback
+from .fallback import followup_fallback, logic_explanation, logic_followup_fallback, logic_reply_found_it
 from .guardrails import (
     MAX_FOLLOWUP_QUESTION_WORDS,
     _IDENT_RE,
     check_answer,
     check_question,
+    new_code_problems,
     repeats_earlier_question,
 )
 from .prompts import (
@@ -80,11 +81,15 @@ class FollowUp:
 
 
 def followup_for_run(
-    run: RunResult, turns: list[tuple[str, str]], model: HintModel | None = None
+    run: RunResult, turns: list[tuple[str, str]], model: HintModel | None = None,
+    expected: str | None = None,
 ) -> FollowUp | None:
     """`turns`: every (question, reply) so far, oldest first; the last reply is the one
-    to respond to. Returns None when the run had no error."""
-    report = analyse(run)
+    to respond to. `expected`: the output the student expected, for logic errors.
+    Returns None when the run had no error."""
+    from .hints import report_for_run
+
+    report = report_for_run(run, expected)
     if not report.has_error:
         return None
     return followup_for_report(run.code, report, turns, model=model)
@@ -98,7 +103,8 @@ def followup_for_report(
     replies = [r for _, r in turns]
     earlier_questions = [q for q, _ in turns]
     # Words the student wrote themselves (their failing line and their replies) may be quoted back.
-    student_words = set(_IDENT_RE.findall(report.line_text or "")) | {
+    student_words = set(_IDENT_RE.findall(report.line_text or "")) | set(
+        _IDENT_RE.findall(report.details.get("expected", "") if report.kind == "logic" else "")) | {
         w for r in replies for w in _IDENT_RE.findall(r)
     }
     if model is None:
@@ -163,6 +169,9 @@ def _check(draft: FollowUpDraft, report: ErrorReport, code: str, final: bool,
                                    max_words=MAX_FOLLOWUP_QUESTION_WORDS)
         if repeats_earlier_question(draft.text, earlier_questions):
             problems.append("It repeats an earlier question; ask something more specific.")
+    if report.kind == "logic":
+        # The fix for a logic error is usually a tiny piece of code; never write it out.
+        problems += new_code_problems(draft.text, code)
     return problems
 
 
@@ -177,16 +186,17 @@ def _fallback(report: ErrorReport, turns: list[tuple[str, str]], turn: int, fina
     line = report.line
     found = any(
         re.search(rf"(?<![A-Za-z0-9_]){re.escape(g)}(?![A-Za-z0-9_])", reply) for g in report.giveaways
-    )
+    ) or (report.kind == "logic" and logic_reply_found_it(report, reply))
     if found or final:
         friendly = explain(report)
         lead = "Yes, you've got it. " if found else "You've worked hard on this one, so here's what's going on. "
         where = (f" Have a go at changing line {line}, then run it again." if line
                  else " Have a go at changing it, then run it again.")
-        text = f"{lead}{friendly.message if friendly else ''}{where}".strip()
+        body = logic_explanation(report) if report.kind == "logic" else (friendly.message if friendly else "")
+        text = f"{lead}{body}{where}".strip()
         return FollowUp(kind="answer", text=text, assessment="found_it" if found else "unknown",
                         cause_line=line, source="fallback", turn=turn, final=True, internal=internal)
-    question = followup_fallback(report, turn)
+    question = logic_followup_fallback(report, turn) if report.kind == "logic" else followup_fallback(report, turn)
     return FollowUp(kind="question", text=f"{_fallback_lead(reply, turn)} {question}", assessment="unknown",
                     cause_line=line, source="fallback", turn=turn, final=False, internal=internal)
 

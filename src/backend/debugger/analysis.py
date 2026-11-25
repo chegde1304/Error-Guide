@@ -36,7 +36,7 @@ _BUILTIN_TYPES: dict[str, type] = {
 
 @dataclass
 class ErrorReport:
-    kind: str                      # "runtime" | "syntax" | "timeout" | "none"
+    kind: str                      # "runtime" | "syntax" | "timeout" | "logic" | "none"
     error_type: str | None = None  # e.g. "AttributeError"
     message: str | None = None     # e.g. "'str' object has no attribute 'isvowel'"
     line: int | None = None        # line in the student's file where Python stopped
@@ -50,7 +50,8 @@ class ErrorReport:
 
     @property
     def has_error(self) -> bool:
-        return self.kind in ("runtime", "syntax", "timeout")
+        # "logic": the program ran, but its output differs from what the student expected (logic.py).
+        return self.kind in ("runtime", "syntax", "timeout", "logic")
 
 
 def numbered_code(code: str) -> str:

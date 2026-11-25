@@ -181,3 +181,49 @@ def repeats_earlier_question(question: str, earlier: list[str], threshold: float
         if words and other and len(words & other) / len(words | other) >= 0.6:
             return True
     return False
+
+
+# ---- Logic errors -------------------------------------------------------------------
+
+_CALL_FRAGMENT_RE = re.compile(r"\b([A-Za-z_]\w*)\(([^()]*)\)")
+_COMPARE_FRAGMENT_RE = re.compile(r"\b([A-Za-z_]\w*)\s*(<=|>=|==|!=|<|>)\s*([\w.]+)")
+# Calls a hint may suggest as an experiment even though they are not in the student's code.
+_EXPERIMENT_CALLS = {"print", "type", "len", "repr", "dir", "str"}
+
+
+def _squash(text: str) -> str:
+    return re.sub(r"\s+", "", text)
+
+
+def new_code_problems(text: str, code: str) -> list[str]:
+    """For logic errors the fix is often tiny (range(1, 6), <=, + 32), and it is easy to write
+    it into the question. Code-like fragments must already be in the student's program,
+    apart from print() and friends, which are experiments."""
+    squashed = _squash(code)
+    idents = set(_IDENT_RE.findall(code))
+    problems = []
+    for m in _CALL_FRAGMENT_RE.finditer(text):
+        if m.group(1) in _EXPERIMENT_CALLS:
+            continue
+        if (m.group(1) in idents or m.group(1) == "range") and _squash(m.group(0)) not in squashed:
+            problems.append(f"It writes {m.group(0)}, which is not in the student's code, so it may give the fix "
+                            "away. Quote their code exactly as they wrote it.")
+    for m in _COMPARE_FRAGMENT_RE.finditer(text):
+        if m.group(1) in idents and _squash(m.group(0)) not in squashed:
+            problems.append(f"It writes {m.group(0)}, which is not in the student's code, so it may give the fix "
+                            "away. Quote their code exactly as they wrote it.")
+    return problems
+
+
+def logic_giveaway_problems(text: str, giveaways: set[str], allowed: str) -> list[str]:
+    """Like the usual giveaway check, but short terms count too (a range limit such as 6, or
+    an operator such as <=): unless they are in `allowed` (the code and both outputs)."""
+    allowed_tokens = set(re.findall(r"[\w.]+|[<>=!/*+-]+", allowed))
+    problems = []
+    for term in sorted(giveaways):
+        term = term.strip()
+        if not term or len(term) >= 3 or term in allowed_tokens:
+            continue  # long terms are already covered by check_question
+        if re.search(rf"(?<![\w.<>=!/*+-]){re.escape(term)}(?![\w.<>=!/*+-])", text):
+            problems.append(f"It mentions '{term}', which gives the answer away.")
+    return problems

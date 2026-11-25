@@ -486,6 +486,9 @@ def explain(report: ErrorReport) -> FriendlyError | None:
         )
     if not report.has_error:
         return None
+    if report.kind == "logic":
+        return FriendlyError(report.details.get("title", "Your output is different from what you expected"),
+                             report.message or "")
 
     at = f"On line {report.line}," if report.line else "Somewhere in your program,"
     raw = report.message or ""
