@@ -136,6 +136,7 @@ export async function checkOutput(
 }
 
 // Gets error stats for the instructor dashboard, by date range and course.
+// Needs an instructor login.
 export async function getCohortAnalytics(
   dateRange: AnalyticsDateRange,
   course?: string,
@@ -144,6 +145,7 @@ export async function getCohortAnalytics(
     `${API_URL}/api/analytics/cohort`,
     {
       params: { date_range: dateRange, course },
+      headers: await authHeaders(),
     },
   );
   return response.data;
@@ -159,12 +161,16 @@ export async function getInsights(
 ): Promise<InsightsResponse> {
   const response = await axios.get<InsightsResponse>(
     `${API_URL}/api/analytics/insights/${encodeURIComponent(errorType)}`,
-    { params: { date_range: dateRange, course: course || undefined }, signal },
+    {
+      params: { date_range: dateRange, course: course || undefined },
+      headers: await authHeaders(),
+      signal,
+    },
   );
   return response.data;
 }
 
-// Student session routes need the student's login, sent as a bearer token.
+// Session and dashboard routes need the user's login, sent as a bearer token.
 async function authHeaders(): Promise<Record<string, string>> {
   const { data } = await supabase.auth.getSession();
   const token = data.session?.access_token;

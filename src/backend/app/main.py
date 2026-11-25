@@ -7,6 +7,7 @@ Routes:
   POST /api/hints/followup stage 2: respond to the student's reply to a hint
   POST /api/check-output   compare a finished run's output with what the student expected
   /api/student/...         saved sessions (app/student_sessions.py), needs a student login
+  /api/analytics/...       instructor dashboard (app/dashboard.py), needs an instructor login
 
 With DATABASE_URL set (the Supabase Postgres connection string), every run is
 saved for the instructor dashboard, as in the team's version. Without it
@@ -27,6 +28,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 from app import db
+from app.dashboard import router as dashboard_router
 from app.student_sessions import router as student_sessions_router
 from debugger.analysis import analyse
 from debugger.explain import explain
@@ -58,6 +60,7 @@ app.add_middleware(
     allow_headers=["Content-Type", "Authorization"],
 )
 app.include_router(student_sessions_router)
+app.include_router(dashboard_router)
 
 
 # ---- Schemas (mirrored in frontend/src/types.ts) ---------------------------------
