@@ -274,3 +274,29 @@ def visible_error_text(error_type: str | None, message: str | None) -> str:
     if not error_type:
         return ""
     return f"{error_type}: {message}" if message else error_type
+
+
+# Wording that sounds like the tutor is brushing the student off or doubting them.
+_UNKIND = [
+    r"\bthe real question\b",
+    r"\bhave you (?:ever )?(?:used|learn(?:ed|t)|studied|seen|done|heard of|read)\b",
+    r"\bdid you (?:even|actually|ever|learn|study)\b",
+    r"\bdo you (?:even )?know what\b",
+    r"\bobviously\b",
+    r"\bclearly\b",
+    r"\bsimply\b",
+]
+
+
+def tone_problems(text: str) -> list[str]:
+    """Stage 2 replies talk to a student who just told us what they think. These phrases
+    make a tutor sound dismissive or like they doubt the student, so they are rejected."""
+    lowered = text.lower()
+    found = [m.group(0) for p in _UNKIND if (m := re.search(p, lowered))]
+    if not found:
+        return []
+    quoted = ", ".join(f'"{w}"' for w in found)
+    return [
+        f"It can sound dismissive or like you doubt the student ({quoted}). Build on what they "
+        "said and ask about the code, not about them or what they have done before."
+    ]

@@ -234,3 +234,23 @@ def test_the_fix_itself_is_still_blocked_in_a_generator_hint():
     for leak in ["On line 1, what if you wrapped it in list( ) so squares keeps its values?",
                  "On line 1, would square brackets instead of round ones keep the values?"]:
         assert check_question(leak, giveaways={"list", "list(", "square brackets"}, code=GEN, max_words=60)
+
+
+ISVOWEL15 = 'def count_vowels(xs):\n    ans = 0\n    for x in xs:\n        if x.isvowel():\n            ans += 1\n    return ans\n\nprint(count_vowels("vrbik"))\n'
+
+
+def test_hint_that_doubts_the_student_is_rejected_and_a_kind_one_passes():
+    # From the log: the student said "i thought it was a method that str had".
+    accusatory = ("Makes sense you'd think so, since it's written just like a method call on line 4. The real "
+                  "question is whether that exact name after the dot is one a str comes with. Have you used any "
+                  "string methods before, and does isvowel look like one of them?")
+    kind = ("That's a fair guess, since it's written just like a string method on line 4. Let's check it "
+            "together: if you run print(dir(str)), Python lists every method a string has. Is isvowel in that list?")
+    result, client = follow(ISVOWEL15, [("On line 4 you call x.isvowel(). Is isvowel a str method?",
+                                         "i thought it was a method that str had")],
+                            [draft("wrong_idea", "question", accusatory, giveaways=(), cause_line=4),
+                             draft("wrong_idea", "question", kind, giveaways=(), cause_line=4)], stdin="")
+    assert result.text == kind and result.internal["attempts"] == 2
+    problems = " ".join(result.internal["rejected"][0]["problems"])
+    assert "the real question" in problems and "have you used" in problems
+    assert "Let's check it together" in client.calls[0]["system"][0]["text"]

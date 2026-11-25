@@ -38,6 +38,7 @@ from .guardrails import (
     check_question,
     new_code_problems,
     repeats_earlier_question,
+    tone_problems,
     visible_error_text,
 )
 from .prompts import (
@@ -165,6 +166,7 @@ def _check(draft: FollowUpDraft, report: ErrorReport, code: str, final: bool,
         problems.append("Write an answer here (the student found the cause, or this is the last follow-up).")
     if not should_answer and draft.response_type != "question":
         problems.append(f"For the assessment '{draft.assessment}', write a question, not an answer.")
+    problems += tone_problems(draft.text)
     if draft.response_type == "answer":
         # On the last follow-up the answer may name things; it still must not write the fix as code.
         problems += check_answer(draft.text, giveaways=set() if final else giveaways, code=code,
