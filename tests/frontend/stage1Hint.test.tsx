@@ -26,6 +26,7 @@ vi.mock("../../src/frontend/src/api", () => ({
   executeCode: vi.fn(),
   getStage1Hint: vi.fn(),
   getFollowUpHint: vi.fn(),
+  checkOutput: vi.fn(),
   getCohortAnalytics: vi.fn(),
   deleteStudentData: vi.fn(),
   listStudentSessions: vi.fn(),

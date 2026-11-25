@@ -100,9 +100,10 @@ cd src/frontend && npm ci && npm run dev
 ## Tests
 
 ```bash
-python -m pytest -q tests/backend        # 104 tests, from the project root (needs src/backend/requirements.txt)
-cd src/frontend && npx vitest run        # 7 tests in tests/frontend (needs npm ci first)
+python -m pytest -q tests/backend        # 220 tests, from the project root (needs src/backend/requirements.txt)
+cd src/frontend && npx vitest run        # 14 tests in tests/frontend (needs npm ci first)
 cd src/backend && python -m evals.run_eval   # live: 18 common bugs through the chosen model, needs its key
+cd src/backend && python -m evals.run_logic_eval   # live: 27 logic-error programs, checks the kind of mistake and line
 ```
 
 ## Not covered by the new backend yet

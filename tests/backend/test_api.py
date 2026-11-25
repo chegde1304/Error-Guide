@@ -110,3 +110,39 @@ def test_followup_needs_a_reply(client):
         "turns": [],
     })
     assert r.status_code == 422
+
+
+# ---- Logic errors ------------------------------------------------------------------
+
+SUM = "total = 0\nfor i in range(1, 5):\n    total = total + i\nprint(total)\n"
+
+
+def test_check_output_compares_without_running(client):
+    r = client.post("/api/check-output", json={"code": SUM, "stdout": "10\n", "expected": "15"})
+    body = r.json()
+    assert r.status_code == 200 and not body["matches"]
+    assert body["first_diff"] == 1 and body["expected_line"] == "15" and body["actual_line"] == "10"
+    assert body["message"] == 'Line 1 of the output is "10", but you expected "15".'
+    r = client.post("/api/check-output", json={"code": SUM, "stdout": "10\n", "expected": "10\n"})
+    assert r.json()["matches"] and r.json()["title"] == "Your output matches what you expected"
+
+
+def test_stage1_and_followup_for_a_logic_error(client):
+    execution = {"stdout": "10\n", "stderr": "", "exit_code": 0, "timed_out": False}
+    r = client.post("/api/hints/stage1", json={"code": SUM, "execution": execution, "expected": "15"})
+    body = r.json()
+    assert r.status_code == 200 and body["source"] == "fallback"
+    assert body["error_type"] == "LogicError" and body["cause_line"] == 2
+    assert body["category"] == "off_by_one" and body["category_label"] == "an off-by-one mistake"
+    r = client.post("/api/hints/followup", json={
+        "code": SUM, "execution": execution, "expected": "15",
+        "turns": [{"question": body["question"], "reply": "idk"}],
+    })
+    assert r.status_code == 200 and r.json()["kind"] == "question"
+
+
+def test_stage1_without_expected_output_still_needs_an_error(client):
+    execution = {"stdout": "10\n", "stderr": "", "exit_code": 0, "timed_out": False}
+    assert client.post("/api/hints/stage1", json={"code": SUM, "execution": execution}).status_code == 422
+    r = client.post("/api/hints/stage1", json={"code": SUM, "execution": execution, "expected": "10"})
+    assert r.status_code == 422  # the output matched, so there is nothing to hint about
