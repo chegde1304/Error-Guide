@@ -31,6 +31,7 @@ import type {
 vi.mock("../../src/frontend/src/api", () => ({
   executeCode: vi.fn(),
   getStage1Hint: vi.fn(),
+  getSocraticAnswer: vi.fn(),
   getFollowUpHint: vi.fn(),
   checkOutput: vi.fn(),
   getCohortAnalytics: vi.fn(),
@@ -146,6 +147,40 @@ describe("restoreSession", () => {
     expect(restored.steps).toEqual([{ reply: "idk", response: followUp }]);
     expect(restored.stdin).toBe("a");
     expect(restored.result).not.toHaveProperty("stdin");
+  });
+
+  it("restores a Socratic answer, asked for straight away or after the hints", () => {
+    const answer = {
+      diagnosis: "Strings have no isvowel method.",
+      fix: "Check the letter with: word in \"aeiou\"",
+      error_type: "AttributeError",
+      error_line: 2,
+      source: "model" as const,
+      explanation: null,
+    };
+    const straightAway = restoreSession(
+      session({
+        messages: [
+          { position: 0, role: "assistant", body: { kind: "answer", text: "x", answer } },
+        ],
+      }),
+    );
+    expect(straightAway.answer).toEqual(answer);
+    expect(straightAway.hint).toBeNull();
+
+    const afterHints = restoreSession(
+      session({
+        messages: [
+          { position: 0, role: "assistant", body: { kind: "hint", text: hint.question, hint } },
+          { position: 1, role: "student", body: { kind: "reply", text: "idk" } },
+          { position: 2, role: "assistant", body: { kind: "followup", text: followUp.text, followup: followUp } },
+          { position: 3, role: "assistant", body: { kind: "answer", text: "x", answer } },
+        ],
+      }),
+    );
+    expect(afterHints.hint?.question).toBe(hint.question);
+    expect(afterHints.steps).toHaveLength(1);
+    expect(afterHints.answer).toEqual(answer);
   });
 
   it("restores nothing after a new run, and ignores the old chat format", () => {

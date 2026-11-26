@@ -9,3 +9,12 @@ google-genai>=1.0
 sqlmodel>=0.0.14,<1.0
 psycopg[binary]>=3.1,<4.0
 PyJWT[crypto]>=2.8,<3.0
+# Socratic answer mode: the misconception classifier (debugger/explainability).
+# scikit-learn is pinned to the minor version that pickled
+# debugger/explainability/artifacts/classifier.joblib, since a joblib artifact is
+# not guaranteed to load under another release. Retrain with
+# `python -m debugger.explainability.trainer` before raising it.
+scikit-learn>=1.9.1,<1.10
+joblib>=1.6,<2.0
+pandas>=3.0,<4.0
+numpy>=2.0

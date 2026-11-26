@@ -11,6 +11,7 @@ import type {
   FollowUpHint,
   OutputCheck,
   SavedHintBody,
+  SocraticAnswer,
   Stage1Hint,
   StudentSessionDetail,
 } from "../types";
@@ -26,6 +27,8 @@ export type RestoredSession = {
   expected: string;
   // The hint conversation about the last run, if there was one.
   hint: Stage1Hint | null;
+  // The Socratic answer for the last run, if the student asked for it.
+  answer: SocraticAnswer | null;
   steps: HintStep[];
   // For a hint about wrong output: the check it was about.
   check: OutputCheck | null;
@@ -52,6 +55,7 @@ export function restoreSession(detail: StudentSessionDetail): RestoredSession {
     stdin,
     expected: detail.expected_output ?? "",
     hint: null,
+    answer: null,
     steps: [],
     check: null,
     checkedExpected: "",
@@ -65,14 +69,17 @@ export function restoreSession(detail: StudentSessionDetail): RestoredSession {
   const lastRun = bodies.map((b) => b.kind).lastIndexOf("run");
   const conversation = bodies.slice(lastRun + 1);
   const first = conversation[0];
-  if (!result || first?.kind !== "hint") return restored;
+  if (!result || (first?.kind !== "hint" && first?.kind !== "answer"))
+    return restored;
 
-  restored.hint = first.hint;
+  // The answer can come first (asked for straight away) or after the hints.
+  if (first.kind === "hint") restored.hint = first.hint;
   restored.check = first.check ?? null;
   restored.checkedExpected = first.expected ?? "";
   let reply: string | null = null;
-  for (const body of conversation.slice(1)) {
-    if (body.kind === "reply") reply = body.text;
+  for (const body of conversation) {
+    if (body.kind === "answer") restored.answer = body.answer;
+    else if (body.kind === "reply") reply = body.text;
     else if (body.kind === "followup" && reply !== null) {
       restored.steps.push({ reply, response: body.followup });
       reply = null;

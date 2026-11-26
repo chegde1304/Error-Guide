@@ -90,6 +90,36 @@ export interface FollowUpHint {
   source: "model" | "fallback";
 }
 
+// Socratic mode, /api/answer: the whole answer in one turn. diagnosis is what
+// the code does and why it fails; fix is the change that resolves it and may
+// contain code. explanation says how it was worked out, or is null.
+export interface SocraticAnswer {
+  diagnosis: string | null;
+  fix: string | null;
+  error_type: string | null;
+  error_line: number | null;
+  source: "model" | "fallback";
+  explanation: Explanation | null;
+}
+
+// One thing that pointed the misconception classifier at its choice.
+export interface Attribution {
+  feature: string;
+  label: string; // the only part a student sees
+  weight: number;
+}
+
+// How an answer was reached: the model's reasoning, the misconception the
+// classifier picked (e.g. "off-by-one") and what in the code pointed there,
+// strongest first (SHAP). Any field may be missing.
+export interface Explanation {
+  reasoning: string | null;
+  misconception: string | null;
+  confidence: number | null;
+  attributions: Attribution[] | null;
+  counterfactual_question: string | null;
+}
+
 // One message in the Student View chat.
 export type ChatMessage = {
   role: "student" | "assistant" | "event"; // 'event' marks a resubmission within the chat
@@ -103,6 +133,7 @@ export type ChatMessage = {
 // A message of the hint conversation as saved to the student's account.
 // "hint": the stage 1 question (with the output check, for a logic error);
 // "reply": what the student answered; "followup": the response to it;
+// "answer": the Socratic answer (with the output check, for a logic error);
 // "run": an event marking a new run or check, which starts a new conversation.
 export type SavedHintBody =
   | {
@@ -114,6 +145,13 @@ export type SavedHintBody =
     }
   | { kind: "reply"; text: string }
   | { kind: "followup"; text: string; followup: FollowUpHint }
+  | {
+      kind: "answer";
+      text: string;
+      answer: SocraticAnswer;
+      check?: OutputCheck | null;
+      expected?: string | null;
+    }
   | { kind: "run"; text: string };
 
 // One saved message. Sessions saved by the team's chat version have bodies

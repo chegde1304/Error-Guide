@@ -32,6 +32,7 @@ import type {
   ExecutionResponse,
   OutputCheck,
   SavedErrorRef,
+  SocraticAnswer,
   Stage1Hint,
 } from "./types";
 import {
@@ -45,11 +46,13 @@ import {
   appendChatMessages,
   checkOutput,
   executeCode,
+  getSocraticAnswer,
   getStage1Hint,
   saveSessionState,
 } from "./api";
 import FollowUpHints from "./hints/FollowUpHints";
 import ExpectedOutput from "./hints/ExpectedOutput";
+import SocraticAnswerCard from "./hints/SocraticAnswerCard";
 import axios from "axios";
 import { type Theme, getInitialTheme, themeStorageKey } from "./theme";
 
@@ -72,6 +75,7 @@ import {
   CircleHelp,
   History,
   ListChecks,
+  KeyRound,
 } from "lucide-react";
 
 type MonacoEditor = Parameters<OnMount>[0];
@@ -188,6 +192,12 @@ function App() {
   const [hint, setHint] = useState<Stage1Hint | null>(null);
   const [hintError, setHintError] = useState<string | null>(null);
 
+  // Socratic mode: the whole answer (what went wrong and how to fix it) in one
+  // turn, for a student who wants it instead of, or after, the hints.
+  const [isAnswerLoading, setIsAnswerLoading] = useState(false);
+  const [answer, setAnswer] = useState<SocraticAnswer | null>(null);
+  const [answerError, setAnswerError] = useState<string | null>(null);
+
   // Logic errors: after a run that finished without an error, the student can
   // type the output they expected (the Expected behaviour tab) and check it.
   const [outputTab, setOutputTab] = useState<"output" | "expected">("output");
@@ -238,8 +248,11 @@ function App() {
     setResult(null);
     setApiError(null);
     setIsHintLoading(false);
+    setIsAnswerLoading(false);
     setHint(null);
+    setAnswer(null);
     setHintError(null);
+    setAnswerError(null);
     setOutputTab("output");
     setExpected("");
     setIsChecking(false);
@@ -293,8 +306,9 @@ function App() {
             restored.result.error === null &&
             !restored.result.timed_out;
           if (finished && restored.expected.trim()) setOutputTab("expected");
-          if (restored.hint) {
+          if (restored.hint || restored.answer) {
             setHint(restored.hint);
+            setAnswer(restored.answer);
             setRestoredSteps(restored.steps);
             setOutputCheck(restored.check);
             setCheckedExpected(restored.checkedExpected);
@@ -466,7 +480,9 @@ function App() {
   // A new run gets a fresh hint: the old one was about the old error.
   const resetProgression = () => {
     setHint(null);
+    setAnswer(null);
     setHintError(null);
+    setAnswerError(null);
     setRestoredSteps([]);
     setOutputCheck(null);
     setCheckError(null);
@@ -589,6 +605,7 @@ function App() {
     if (demo) {
       setResult(null);
       setHint(null);
+      setAnswer(null);
     }
     tourRef.current = startStudentTour({
       languageLabel: editorLanguage.label,
@@ -604,6 +621,7 @@ function App() {
         setCode((current) => (current === sample.code ? "" : current));
         setResult(null);
         setHint(null);
+        setAnswer(null);
         decorationsRef.current?.clear();
       },
     });
@@ -634,7 +652,9 @@ function App() {
   ) => {
     const requestSessionId = sessionId;
     setHint(null);
+    setAnswer(null);
     setHintError(null);
+    setAnswerError(null);
     setRestoredSteps([]);
     setCheckError(null);
     setIsChecking(true);
@@ -684,6 +704,7 @@ function App() {
     const requestSessionId = sessionId;
     setIsHintLoading(true);
     setHintError(null);
+    setAnswerError(null);
     const logic = isLogicError;
     try {
       const response = await getStage1Hint(
@@ -713,6 +734,44 @@ function App() {
       setHintError(requestErrorMessage(err, "Failed to get a hint."));
     } finally {
       if (sessionIdRef.current === requestSessionId) setIsHintLoading(false);
+    }
+  };
+
+  // Socratic mode: asks for the whole answer, the diagnosis and the fix, with
+  // how it was worked out. Available straight away, or after the hints.
+  const handleGetAnswer = async () => {
+    if (!result || !canAskForHint || isTourDemo) return;
+    const requestSessionId = sessionId;
+    setIsAnswerLoading(true);
+    setAnswerError(null);
+    const logic = isLogicError;
+    try {
+      const response = await getSocraticAnswer(
+        ranCode,
+        ranStdin,
+        result,
+        logic ? checkedExpected : undefined,
+        savedError,
+      );
+      if (sessionIdRef.current !== requestSessionId) return;
+      setAnswer(response);
+      saveChat([
+        {
+          role: "assistant",
+          body: {
+            kind: "answer",
+            text: [response.diagnosis, response.fix].filter(Boolean).join("\n\n"),
+            answer: response,
+            check: logic ? outputCheck : null,
+            expected: logic ? checkedExpected : null,
+          },
+        },
+      ]);
+    } catch (err) {
+      if (sessionIdRef.current !== requestSessionId) return;
+      setAnswerError(requestErrorMessage(err, "Failed to get the answer."));
+    } finally {
+      if (sessionIdRef.current === requestSessionId) setIsAnswerLoading(false);
     }
   };
 
@@ -874,7 +933,7 @@ function App() {
                           data-tour="run"
                           className="btn btn-primary btn-sm min-w-24 text-sm"
                           onClick={handleRun}
-                          disabled={isLoading || isHintLoading}
+                          disabled={isLoading || isHintLoading || isAnswerLoading}
                           aria-busy={isLoading}
                         >
                           {isLoading ? (
@@ -1306,28 +1365,44 @@ function App() {
                               </div>
                             )}
 
-                          {/* Help is a single leading question. There is no chat: the
-                              student reads it, goes back to the code and runs it again. */}
+                          {/* Help is a leading question, or (Socratic mode) the whole
+                              answer for a student who wants it straight away. */}
                           {canAskForHint &&
                             !hint &&
+                            !answer &&
                             !isHintLoading &&
+                            !isAnswerLoading &&
                             !isLoading && (
                               <div
                                 data-tour="help-choice"
                                 className="flex flex-col gap-2"
                               >
-                                <button
-                                  type="button"
-                                  className="btn btn-primary self-start"
-                                  onClick={handleGetHint}
-                                >
-                                  <HandHelping size={16} />
-                                  Give me a hint
-                                </button>
+                                <div className="flex flex-wrap gap-2">
+                                  <button
+                                    type="button"
+                                    className="btn btn-primary"
+                                    onClick={handleGetHint}
+                                  >
+                                    <HandHelping size={16} />
+                                    Give me a hint
+                                  </button>
+                                  {!isTourDemo && (
+                                    <button
+                                      type="button"
+                                      className="btn btn-outline btn-primary"
+                                      onClick={handleGetAnswer}
+                                    >
+                                      <KeyRound size={16} />
+                                      Show me the answer
+                                    </button>
+                                  )}
+                                </div>
                                 <p className="text-xs text-base-content/60">
                                   {isLogicError
-                                    ? "You will get a question about where your output starts to go differently, so you can find the mistake yourself."
-                                    : "You will get a question that points you towards the problem, so you can find the fix yourself."}
+                                    ? "A hint is a question about where your output starts to go differently, so you can find the mistake yourself."
+                                    : "A hint is a question that points you towards the problem, so you can find the fix yourself."}
+                                  {!isTourDemo &&
+                                    " The answer tells you what went wrong and how to fix it."}
                                 </p>
                               </div>
                             )}
@@ -1407,6 +1482,29 @@ function App() {
                             />
                           )}
 
+                          {/* After the hints, the answer is still one click away. */}
+                          {hint &&
+                            !answer &&
+                            !isAnswerLoading &&
+                            !isTourDemo &&
+                            canAskForHint && (
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-ghost self-start"
+                                onClick={handleGetAnswer}
+                              >
+                                <KeyRound size={14} />
+                                Still stuck? Show me the answer
+                              </button>
+                            )}
+
+                          {answer && (
+                            <SocraticAnswerCard
+                              answer={answer}
+                              onLookAtLine={focusErrorLine}
+                            />
+                          )}
+
                           {isHintLoading && (
                             <p className="flex items-center gap-2 text-sm opacity-70">
                               <span className="loading loading-dots loading-sm"></span>
@@ -1415,6 +1513,15 @@ function App() {
                           )}
                           {hintError && (
                             <p className="text-sm text-error">{hintError}</p>
+                          )}
+                          {isAnswerLoading && (
+                            <p className="flex items-center gap-2 text-sm opacity-70">
+                              <span className="loading loading-dots loading-sm"></span>
+                              Working out the answer...
+                            </p>
+                          )}
+                          {answerError && (
+                            <p className="text-sm text-error">{answerError}</p>
                           )}
                         </div>
                       </div>

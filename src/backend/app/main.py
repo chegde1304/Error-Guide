@@ -5,6 +5,7 @@ Routes:
   POST /api/execute        run the student's code in the sandbox
   POST /api/hints/stage1   one leading question for the error in that run
   POST /api/hints/followup stage 2: respond to the student's reply to a hint
+  POST /api/answer         Socratic mode: the diagnosis and fix, with how it was worked out
   POST /api/check-output   compare a finished run's output with what the student expected
   /api/student/...         saved sessions (app/student_sessions.py), needs a student login
   /api/analytics/...       instructor dashboard (app/dashboard.py), needs an instructor login
@@ -32,10 +33,12 @@ from app import db
 from app.dashboard import router as dashboard_router
 from app.student_sessions import router as student_sessions_router
 from debugger.analysis import analyse
+from debugger.answer import answer_for_run
 from debugger.explain import explain
 from debugger.followup import followup_for_run
 from debugger.hints import hint_for_run, strip_suggestion
 from debugger.logic import CATEGORY_LABELS, compare_output, describe_difference
+from debugger.explainability.service import Explanation
 from debugger.runner import RunResult, SandboxUnavailable, run_student_code
 
 # Uvicorn only sets up its own loggers; without this the debugger's messages
@@ -200,6 +203,17 @@ class Stage1Response(BaseModel):
     # student, e.g. "an off-by-one mistake" (shown as "Looks like an off-by-one mistake").
     category: str | None = None
     category_label: str | None = None
+
+
+class AnswerResponse(BaseModel):
+    diagnosis: str | None  # what the code does and why it fails
+    fix: str | None  # the change that resolves it, may contain code
+    error_type: str | None
+    error_line: int | None
+    source: str  # "model" or "fallback"
+    # How the answer was reached: the model's reasoning, the misconception the classifier
+    # picked and what in the code pointed there. None when that layer is unavailable.
+    explanation: Explanation | None = None
 
 
 # === Routes ===
@@ -407,4 +421,32 @@ async def followup_hint(req: FollowUpRequest, background: BackgroundTasks) -> Fo
         turn=result.turn,
         final=result.final,
         source=result.source,
+    )
+
+
+@app.post("/api/answer", response_model=AnswerResponse)
+async def socratic_answer(req: Stage1Request) -> AnswerResponse:
+    """Socratic mode: the whole answer in one turn. As in the team version, it is not run
+    through the hint guardrails, since giving the answer is the point."""
+    started = perf_counter()
+    run = RunResult(
+        code=req.code,
+        stdin=req.stdin,
+        stdout=req.execution.stdout,
+        stderr=req.execution.stderr,
+        returncode=req.execution.exit_code,
+        timed_out=req.execution.timed_out,
+    )
+    answer = await run_in_threadpool(answer_for_run, run, None, req.expected)
+    if answer.status != "answer":
+        raise HTTPException(422, "This run has no error to explain.")
+    log.info("answer %s", answer.to_dict())
+    _log_timing("answer", started, answer.internal, answer.source)
+    return AnswerResponse(
+        diagnosis=answer.diagnosis,
+        fix=answer.fix,
+        error_type=answer.error_type,
+        error_line=answer.error_line,
+        source=answer.source or "fallback",
+        explanation=answer.explanation,
     )

@@ -125,6 +125,32 @@ in place of the traceback. Without a model, `logic_fallback_question` and
 `python -m evals.run_logic_eval` runs the 27 sample programs in
 `evals/logic_cases.py` through the chosen model and checks the category and line.
 
+## Socratic mode: "Show me the answer"
+
+Next to "Give me a hint" (and under the hints, as "Still stuck?"), the student
+can ask for the whole answer. `POST /api/answer` takes the same run as
+`/api/hints/stage1` and returns what went wrong (`diagnosis`) and how to fix it
+(`fix`, which may include code), ported from the team version's Socratic mode.
+
+- `debugger/answer.py` asks the chosen provider for `reasoning`, `diagnosis`
+  and `fix` with the team's prompt. Giving the answer is the point, so, as in
+  the original, none of the hint guardrails run on it. The hints and
+  follow-ups are still checked exactly as before.
+- Without a model it falls back to the plain-English explanation of the error
+  and, when Python gave one, its "Did you mean" suggestion as the fix.
+- `debugger/explainability/` is the team's misconception classifier (logistic
+  regression on AST features and the error message, trained on the 266
+  synthetic programs in `data/misconceptions.jsonl`, 81% held-out accuracy in
+  `artifacts/eval_report.json`). Each answer comes with the misconception it
+  picks and what in the code pointed there, computed as linear SHAP with numpy.
+  The student sees them under "How did it work this out?". Logic errors only
+  get the model's reasoning, since the classifier was trained on crashes and
+  timeouts.
+- LIME and DiCE are offline cross-checks and never load in the app. Install
+  `requirements-explain.txt` to run their tests (skipped otherwise).
+  Retrain with `python -m debugger.explainability.trainer`, which also rewrites
+  the eval report; scikit-learn stays pinned to 1.9 so the saved model loads.
+
 ## Run it
 
 The full stack (this API, the Error Guide frontend and the Piston sandbox) is

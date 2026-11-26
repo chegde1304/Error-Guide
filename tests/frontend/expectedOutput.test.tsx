@@ -26,6 +26,7 @@ import type {
 vi.mock("../../src/frontend/src/api", () => ({
   executeCode: vi.fn(),
   getStage1Hint: vi.fn(),
+  getSocraticAnswer: vi.fn(),
   getFollowUpHint: vi.fn(),
   checkOutput: vi.fn(),
   getCohortAnalytics: vi.fn(),

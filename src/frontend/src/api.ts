@@ -7,6 +7,7 @@ import type {
   AnalyticsDateRange,
   ChatMessageRecord,
   Stage1Hint,
+  SocraticAnswer,
   FollowUpHint,
   OutputCheck,
   HintTurn,
@@ -76,6 +77,35 @@ export async function getStage1Hint(
       ...saved,
     },
     // The model call can take several seconds.
+    { timeout: 120000 },
+  );
+  return response.data;
+}
+
+// Socratic mode: the whole answer for a run, what went wrong and how to fix
+// it, with how it was worked out. Takes the same run details as the stage 1
+// hint. Unlike the hints, the answer is meant to give the fix away.
+export async function getSocraticAnswer(
+  code: string,
+  stdin: string,
+  execution: ExecutionResponse,
+  expected?: string,
+  saved: SavedErrorRef = {},
+): Promise<SocraticAnswer> {
+  const response = await axios.post<SocraticAnswer>(
+    `${API_URL}/api/answer`,
+    {
+      code,
+      stdin,
+      execution: {
+        stdout: execution.stdout,
+        stderr: execution.stderr,
+        exit_code: execution.exit_code,
+        timed_out: execution.timed_out,
+      },
+      expected,
+      ...saved,
+    },
     { timeout: 120000 },
   );
   return response.data;
