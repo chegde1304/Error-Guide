@@ -12,16 +12,6 @@ Teaching staff get an **Instructor Dashboard** showing which errors their
 cohort hits most, how often students got past them, and an AI suggestion for
 what to teach next.
 
-![The Student View: Python code on the left, the Hints panel on the right with a leading question about line 3](screenshot-hint-panel.png)
-
-*The Student View after a crash. This screenshot predates the plain-English
-error box and the "Show me the answer" button; the layout is the same.*
-
-This version builds on team 42's (Jeff and the Lads) Error Guide for DECO3801.
-It keeps their frontend, deployment, Supabase tables, instructor dashboard and
-misconception classifier, and replaces their chat-based hint backend with a
-new one written from scratch.
-
 ## Contents
 
 - [What it does](#what-it-does)
