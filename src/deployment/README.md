@@ -1,7 +1,8 @@
 # Deployment
 
-How to run the stack is in the [top-level README](../../README.md). This page
-covers the pieces in this folder.
+How to set up Supabase and run the stack is in the
+[top-level README](../../README.md#deploying-it). This page covers the pieces
+in this folder, every environment variable, production and troubleshooting.
 
 | File | Purpose |
 | --- | --- |
@@ -38,8 +39,17 @@ The same shape as the team's deployment still fits: the frontend on Vercel
 VM, because it needs a privileged container. Set `PISTON_URL`,
 `DEBUGGER_PROVIDER`, the matching API key, `ALLOWED_ORIGINS`, `DATABASE_URL`
 (the pooler connection string, port 6543) and `SUPABASE_URL` on the API project,
-and `VITE_API_URL` on the frontend project. The API no longer needs the Groq
-variables. This production path has not been deployed or tested yet.
+and `VITE_API_URL` on the frontend project. `DEBUGGER_MODEL`,
+`DEBUGGER_EFFORT` and `DEBUGGER_THINKING` are optional. The API no longer
+needs the Groq variables. This production path has not been deployed or
+tested yet.
+
+The API's requirements now include scikit-learn, pandas and numpy for the
+misconception classifier behind **Show me the answer**, and the trained model
+(`debugger/explainability/artifacts/classifier.joblib`) ships with the code.
+Check the deployed function stays within Vercel's size limit. Nothing else
+needs setting up for it: it trains nothing at start-up, and LIME, SHAP and
+DiCE (`requirements-explain.txt`) are never installed in the app.
 
 ## Database
 
@@ -59,4 +69,7 @@ in the Supabase SQL Editor before deploying the backend that needs it.
 | The browser console shows a CORS error | Add the frontend's address to `ALLOWED_ORIGINS` |
 | Session history says "Saving is not set up on this server" | `DATABASE_URL` is not set on the backend |
 | Session history or the dashboard says "Please log in again" | The token could not be checked: `SUPABASE_URL` is wrong or missing, or the project uses the legacy JWT secret and `SUPABASE_JWT_SECRET` is not set |
+| Show me the answer has no misconception under "How did it work this out?" | The classifier did not load; the API logs "Explanation service unavailable". Usually a scikit-learn version other than 1.9 (reinstall `requirements.txt`, or retrain with `python -m debugger.explainability.trainer`). Logic errors never get one |
+| Show me the answer gives only the plain-English error and Python's suggestion | No model key, or the model call failed (the API logs "answer used the fallback" with the reason), so the fallback was used |
+| Hints feel slow | Look at the `stage1 timing` lines in the backend log (see the backend README, "Where the time goes"). Try `DEBUGGER_MODEL=claude-haiku-5-5` or a lower `DEBUGGER_EFFORT` after comparing with `python -m evals.compare_speed` |
 | Saving fails with `column "expected_output" does not exist` | Run `src/database/migrations/001_expected_output.sql` in the Supabase SQL Editor |

@@ -1,10 +1,18 @@
-# Intelligent Debugger: progressive hints
+# Backend: hints, answers and saved sessions
 
-A debugger for first-year Python students. When a student's program crashes,
-the tool shows **one leading question** that points at the cause without
-giving the answer (stage 1). The student can answer it in their own words,
-and the tool branches on that reply (stage 2): a narrower or different
-question if they're not there yet, or a short answer once they've found it.
+The API behind Error Guide, a debugger for first-year Python students. When a
+student's program crashes, times out, or prints something other than what
+they expected, the tool shows **one leading question** that points at the
+cause without giving the answer (stage 1). The student can answer it in their
+own words, and the tool branches on that reply (stage 2): a narrower or
+different question if they're not there yet, or a short answer once they've
+found it. A student who is stuck can instead ask for the whole answer
+(**Show me the answer**), which comes with the misconception the team's
+classifier detected and why.
+
+What the app does for students and instructors, and how to deploy it, is in
+the [top-level README](../../README.md). This page covers how the backend
+works.
 
 > `word.isvowel()` → AttributeError
 > **"On line 3 you call isvowel() on a string. Is isvowel actually one of the methods Python strings have?"**
@@ -37,7 +45,8 @@ student code ─► runner.py ─► analysis.py ─► hints.py ─────
    "invalid syntax. Perhaps you forgot a comma?" becomes "Python thinks a
    comma (,) is missing", and `if x = 5:` gets a message about `=` vs `==`.
 4. **hints.py** makes one model call through **providers.py**: Claude by
-   default (`claude-opus-5-5`, adaptive thinking, effort `medium`), or Gemini
+   default (`claude-opus-5-5`, adaptive thinking, effort `medium`, both
+   adjustable, see [Where the time goes](#where-the-time-goes)), or Gemini
    with `DEBUGGER_PROVIDER=gemini` (`gemini-3.5-flash`, free tier). Both use
    the same prompt and the same structured output. The model first states, privately, the
    root cause, the cause line (often not the line Python stopped at), the
@@ -157,7 +166,7 @@ The full stack (this API, the Error Guide frontend and the Piston sandbox) is
 described in the [top-level README](../../README.md). To run just this API:
 
 ```bash
-pip install -r requirements.txt
+pip install -r requirements.txt           # includes scikit-learn, pandas and numpy for the classifier
 export ANTHROPIC_API_KEY=...          # without it, every hint comes from the rule-based fallback
 # or: export DEBUGGER_PROVIDER=gemini GEMINI_API_KEY=...   (free tier)
 export PISTON_URL=http://localhost:2000   # leave unset to run code in a local subprocess instead
@@ -174,6 +183,7 @@ Routes (`app/main.py`):
 | `POST /api/execute` | `{code, stdin?, language?, course?, session_id?, expected?}` → runs it in Piston, returns stdout, stderr and the parsed error: Python's message (suggestions removed) plus `friendly_title` / `friendly_message` in plain English. With a database, also `submission_id` and `error_id` |
 | `POST /api/hints/stage1` | `{code, stdin, execution, expected?, session_id?, error_id?}` (the run the student already has; `expected` for a logic error) → `{question, error_type, error_line, cause_line, source, category?, category_label?}` |
 | `POST /api/hints/followup` | `{code, stdin, execution, turns: [{question, reply}, ...], expected?, session_id?, error_id?}` (stage 1 question first, last reply is the new one) → `{kind: "question" \| "answer", text, assessment, cause_line, turn, final, source}` |
+| `POST /api/answer` | Same body as `/api/hints/stage1` → `{diagnosis, fix, error_type, error_line, source, explanation?}`, where `explanation` is `{reasoning, misconception, attributions}`. 422 if the run has no error |
 | `POST /api/check-output` | `{code, stdout, expected, session_id?, submission_id?}` → `{matches, title, message, first_diff, expected_line, actual_line, error_id}` |
 | `/api/student/me`, `/api/student/sessions[/{id}[/messages\|/state]]` | Saved sessions, student login needed (`app/student_sessions.py`): create, list, load, rename, save the hint conversation, save the code / run / expected output, delete |
 | `GET /api/analytics/cohort`, `GET /api/analytics/insights/{error_type}` | Instructor dashboard, instructor login needed (`app/dashboard.py`) |
@@ -191,7 +201,7 @@ API saves what the team's version saved, in the team's tables
 | Output that differs from the expected output | `error_logs` with `error_type = 'LogicError'`, once per run. The hint adds the kind of mistake (`concept`, e.g. `off_by_one`, and `message`, e.g. "Looks like an off-by-one mistake"). Output that matches marks it resolved |
 | Each hint shown | `hint_events` (stage 1 = the first question, stage n + 1 = the follow-up to reply n). `error_logs.hint_stage_reached` goes up, so the dashboard counts a replied-to error as "attempted" |
 | The student's session | `student_sessions` (code, last run with its input, `expected_output`), keyed by the account email as before |
-| The hint conversation | `chat_messages`, one row per message: `{kind: "hint"}`, `{kind: "reply"}`, `{kind: "followup"}`, and an `event` row `{kind: "run"}` when a new run starts a new conversation. Continuing a session restores the conversation about the last run |
+| The hint conversation | `chat_messages`, one row per message: `{kind: "hint"}`, `{kind: "reply"}`, `{kind: "followup"}`, `{kind: "answer"}` (Show me the answer, with its explanation), and an `event` row `{kind: "run"}` when a new run starts a new conversation. Continuing a session restores the conversation about the last run |
 | Deleted sessions | Rolled up into `submission_daily_counts` / `error_daily_counts` by the team's `delete_session_data()`, so the dashboard keeps its numbers |
 
 Logins are Supabase access tokens, checked against the project's public keys
@@ -254,10 +264,13 @@ in a single statement.
 ## Tests and eval
 
 ```bash
-python -m pytest -q ../../tests/backend   # offline: analysis, guardrails, retry/fallback flow, API routes (fake model, fake Piston)
+python -m pytest -q ../../tests/backend   # offline, 312 tests: analysis, guardrails, retry/fallback flow, logic errors, answers, classifier, API routes (fake model, fake Piston)
 # also the database tests: a scratch Postgres 15+ database, which they wipe (never Supabase)
 TEST_DATABASE_URL=postgresql://postgres@localhost:5432/debugger_test python -m pytest -q ../../tests/backend
 python -m evals.run_eval                  # live: 18 common first-year bugs through the chosen provider, needs its key
+python -m evals.run_logic_eval            # live: 27 wrong-output programs, checks the kind of mistake and the line
+python -m evals.compare_speed             # live: the eval's checks and timings for each effort / thinking setting
+pip install -r requirements-explain.txt   # then the SHAP, LIME and DiCE cross-check tests run too (skipped otherwise)
 ```
 
 `evals/cases.py` holds the 18 cases (isvowel, typos, input() returning str,
@@ -274,3 +287,9 @@ leaks, not whether a question is genuinely helpful.
   expected; there is no test-case or instructor-supplied expected output yet.
 - The local subprocess runner (used when `PISTON_URL` is unset) is not a
   security sandbox; deployments use Piston.
+- **Show me the answer** is available from the start, with no minimum number
+  of hints first, and is not checked by any guardrail.
+- The misconception classifier learned from 266 synthetic programs the team
+  wrote (see [its data README](debugger/explainability/data/README.md)), so
+  its 81% accuracy says how well it reproduces those examples, not how it does
+  on real students' code.
