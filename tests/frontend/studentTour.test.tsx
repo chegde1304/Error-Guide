@@ -14,6 +14,7 @@ import {
 import {
   checkOutput,
   executeCode,
+  getFollowUpHint,
   getStage1Hint,
 } from "../../src/frontend/src/api";
 import { getTourSample } from "../../src/frontend/src/tour/studentTour";
@@ -79,6 +80,7 @@ describe("intro tour demo", () => {
     mockEmptySessionHistory();
     window.matchMedia = vi.fn().mockReturnValue({ matches: false });
     Element.prototype.scrollTo = vi.fn();
+    Element.prototype.scrollIntoView = vi.fn();
   });
   afterEach(() => {
     cleanup();
@@ -161,5 +163,117 @@ describe("intro tour demo", () => {
     expect(vi.mocked(executeCode)).not.toHaveBeenCalled();
     expect(vi.mocked(checkOutput)).not.toHaveBeenCalled();
     expect(vi.mocked(getStage1Hint)).not.toHaveBeenCalled();
+  });
+
+  it("runs the demo even with code in the editor, then puts the student's work back", async () => {
+    const code = "print('hi')\n";
+    vi.mocked(executeCode).mockResolvedValue({
+      stdout: "hi\n",
+      stderr: "",
+      exit_code: 0,
+      status: null,
+      timed_out: false,
+      error: null,
+      error_id: null,
+    });
+    const user = userEvent.setup();
+    renderStudentApp();
+    await logInAsStudent(user);
+    await user.type(screen.getByLabelText("Code editor"), code);
+    await user.type(screen.getByLabelText("Program input"), "my input");
+    await user.click(screen.getByRole("button", { name: "Run" }));
+    expect(await screen.findByText("hi")).toBeTruthy();
+
+    // The tour sets the student's work aside and runs the hands-on demo.
+    await user.click(screen.getByRole("button", { name: "Show the intro tour" }));
+    await waitForStep("Welcome!");
+    expect(screen.getByLabelText("Code editor")).toHaveProperty("value", "");
+    await clickNext(user);
+    await clickNext(user);
+    await waitForStep("Or upload a file");
+    await clickNext(user);
+    await waitForStep("Run your code");
+    await user.click(screen.getByRole("button", { name: "Run" }));
+    await waitForStep("See what happened");
+
+    // Closing the tour puts the student's code, input and run back.
+    const close = document.querySelector<HTMLButtonElement>(
+      ".driver-popover-close-btn",
+    );
+    await user.click(close!);
+    await waitFor(() => expect(stepTitle()).toBeNull());
+    expect(screen.getByLabelText("Code editor")).toHaveProperty("value", code);
+    expect(screen.getByLabelText("Program input")).toHaveProperty(
+      "value",
+      "my input",
+    );
+    expect(screen.getByText("hi")).toBeTruthy();
+    expect(screen.queryByText(/That position doesn't exist/)).toBeNull();
+    expect(vi.mocked(executeCode)).toHaveBeenCalledTimes(1);
+  });
+
+  it("puts the student's hint and follow-ups back after the tour", async () => {
+    const code = "word = 'a'\nprint(word.isvowel())\n";
+    vi.mocked(executeCode).mockResolvedValue({
+      stdout: "",
+      stderr: "AttributeError: 'str' object has no attribute 'isvowel'",
+      exit_code: 1,
+      status: "RE",
+      timed_out: false,
+      error: {
+        error_type: "AttributeError",
+        message: "'str' object has no attribute 'isvowel'",
+        line_number: 2,
+        code_snippet: "print(word.isvowel())",
+        friendly_title: "This string has nothing called isvowel",
+        friendly_message: "On line 2, you use .isvowel on a string (text).",
+      },
+      error_id: null,
+    });
+    const question =
+      "On line 2 you call isvowel() on a string. Is isvowel one of the methods strings have?";
+    vi.mocked(getStage1Hint).mockResolvedValue({
+      question,
+      error_type: "AttributeError",
+      error_line: 2,
+      cause_line: 2,
+      source: "model",
+    });
+    const followUp = "Which part comes after the dot on line 2?";
+    vi.mocked(getFollowUpHint).mockResolvedValue({
+      kind: "question",
+      text: followUp,
+      assessment: "partly",
+      cause_line: 2,
+      turn: 1,
+      final: false,
+      source: "model",
+    });
+    const user = userEvent.setup();
+    renderStudentApp();
+    await logInAsStudent(user);
+    await user.type(screen.getByLabelText("Code editor"), code);
+    await user.click(screen.getByRole("button", { name: "Run" }));
+    await user.click(await screen.findByRole("button", { name: /Give me a hint/ }));
+    await screen.findByText(question);
+    await user.type(
+      screen.getByPlaceholderText(/Answer the question in your own words/),
+      "line 2 looks odd{Enter}",
+    );
+    await screen.findByText(followUp);
+
+    await user.click(screen.getByRole("button", { name: "Show the intro tour" }));
+    await waitForStep("Welcome!");
+    expect(screen.queryByText(question)).toBeNull();
+    await user.click(
+      document.querySelector<HTMLButtonElement>(".driver-popover-close-btn")!,
+    );
+    await waitFor(() => expect(stepTitle()).toBeNull());
+
+    expect(screen.getByLabelText("Code editor")).toHaveProperty("value", code);
+    expect(await screen.findByText(question)).toBeTruthy();
+    expect(screen.getByText("line 2 looks odd")).toBeTruthy();
+    expect(screen.getByText(followUp)).toBeTruthy();
+    expect(vi.mocked(getStage1Hint)).toHaveBeenCalledTimes(1);
   });
 });

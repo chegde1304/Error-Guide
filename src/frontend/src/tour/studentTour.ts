@@ -1,7 +1,8 @@
 /**
  * Intro tour for the Student View. Points out the main parts of the page
- * one at a time, using the data-tour markers in App.tsx. With an empty
- * editor it runs as a demo in two parts. First it puts in code that crashes
+ * one at a time, using the data-tour markers in App.tsx. It runs as a
+ * hands-on demo in two parts (App sets the student's own work aside first
+ * and puts it back afterwards). First it puts in code that crashes
  * and the student runs it. Then it puts in code that reads input and runs
  * but prints the wrong thing: the tour types the input and the expected
  * output for the student, who runs it and checks the output.
@@ -14,7 +15,6 @@ import { saveTourStatus } from "./tourStatus";
 type TourOptions = {
   languageLabel: string; // e.g. "Python"
   extension: string; // e.g. "py"
-  demo: boolean; // true when the editor was empty, so sample code can be used
   onLoadSample: () => void; // puts the sample code in the editor
   onLoadLogicSample: () => void; // puts the second sample and its input in
   onFillExpected: () => void; // opens Expected behaviour and types in it
@@ -232,7 +232,6 @@ const buildSteps = (options: TourOptions, tour: Driver): DriveStep[] => {
   const {
     languageLabel,
     extension,
-    demo,
     onLoadSample,
     onLoadLogicSample,
     onFillExpected,
@@ -241,9 +240,8 @@ const buildSteps = (options: TourOptions, tour: Driver): DriveStep[] => {
   const welcome: DriveStep = {
     popover: {
       title: "Welcome!",
-      description: demo
-        ? "Here's a quick look around. You'll try running some broken code to see how it works. You can close this any time."
-        : "Here's a quick look around before you start. You can close this any time.",
+      description:
+        "Here's a quick look around. You'll try running some broken code to see how it works. You can close this any time.",
     },
   };
 
@@ -274,61 +272,6 @@ const buildSteps = (options: TourOptions, tour: Driver): DriveStep[] => {
       align: "end",
     },
   };
-
-  // Student already has code: describe each part without running anything.
-  if (!demo) {
-    return [
-      welcome,
-      editor,
-      {
-        element: '[data-tour="stdin"]',
-        popover: {
-          title: "Input for your program",
-          description:
-            "If your program asks for input, type it here before you run it, one line for each time it asks.",
-          side: "top",
-        },
-      },
-      {
-        element: tourRunStep,
-        popover: {
-          title: "Run your code",
-          description:
-            "Click Run to run your code safely. Run it again whenever you make a change.",
-          side: "bottom",
-        },
-      },
-      {
-        element: '[data-tour="output"]',
-        popover: {
-          title: "See what happened",
-          description:
-            "Anything your program prints shows up here. If it crashes, the error appears in red. If it runs without crashing, an Expected behaviour tab appears here too.",
-          side: "top",
-        },
-      },
-      ...ifOnScreen({
-        element: '[data-tour="expected-tab"]',
-        popover: {
-          title: "Expected behaviour",
-          description:
-            "Type what you expected your program to print and check it. If the output is different, you can ask for a hint about where it goes wrong.",
-          side: "bottom",
-        },
-      }),
-      {
-        element: '[data-tour="assistant"]',
-        popover: {
-          title: "Get help with errors",
-          description:
-            "When your code has an error, this tells you what happened and which line to look at. You can then ask for a hint: a question that points you towards the problem so you can fix it yourself.",
-          side: "left",
-        },
-      },
-      ...divider,
-      help,
-    ];
-  }
 
   // Demo: put in sample code after the upload step, then have the student run it.
   return [

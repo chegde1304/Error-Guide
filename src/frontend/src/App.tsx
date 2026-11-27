@@ -210,6 +210,11 @@ function App() {
   const [checkError, setCheckError] = useState<string | null>(null);
   // Follow-ups restored with a saved hint, shown under it again.
   const [restoredSteps, setRestoredSteps] = useState<HintStep[]>([]);
+  // Follow-ups given since the hint showed, so the tour can put them back.
+  const liveStepsRef = useRef<{ key: string; steps: HintStep[] }>({
+    key: "",
+    steps: [],
+  });
   const [followUpComposerHost, setFollowUpComposerHost] =
     useState<HTMLDivElement | null>(null);
 
@@ -615,25 +620,44 @@ function App() {
     }
   };
 
-  // Starts the intro tour. With an empty editor it runs as a demo and puts in
-  // sample code to try. Code the student has written is never replaced.
+  // The key FollowUpHints is rendered with, so a new hint starts a fresh conversation.
+  const followUpKey = hint ? `${ranCode}\n${hint.question}` : "";
+
+  // Starts the intro tour. It always runs as a hands-on demo with sample code,
+  // so the student's own work is set aside first and put back when it ends.
   const startTour = () => {
-    const demo = !code.trim();
     const sample = getTourSample(editorLanguage.label);
-    // Put back after the demo, which types its own input and expected output.
-    const studentStdin = stdin;
-    const studentExpected = expected;
-    setIsTourDemo(demo);
-    if (demo) {
-      setTourPart("error");
-      setResult(null);
-      resetProgression();
-      setOutputTab("output");
-    }
+    const live = liveStepsRef.current;
+    const saved = {
+      code,
+      stdin,
+      expected,
+      result,
+      ranCode,
+      ranStdin,
+      hint,
+      answer,
+      outputCheck,
+      checkedExpected,
+      outputTab,
+      steps:
+        live.key === followUpKey
+          ? [...restoredSteps, ...live.steps]
+          : restoredSteps,
+    };
+    setIsTourDemo(true);
+    setTourPart("error");
+    setCode("");
+    setStdin("");
+    setExpected("");
+    setResult(null);
+    resetProgression();
+    setCheckedExpected("");
+    setOutputTab("output");
+    decorationsRef.current?.clear();
     tourRef.current = startStudentTour({
       languageLabel: editorLanguage.label,
       extension: editorLanguage.extension,
-      demo,
       onLoadSample: () => setCode(sample.code),
       // Second part: code that reads input and runs, with its input typed in.
       onLoadLogicSample: () => {
@@ -651,37 +675,33 @@ function App() {
         setExpected(sample.logic.expected);
         setOutputTab("expected");
       },
-      // Remove the sample code, input, expected output and made-up results so
-      // the student starts fresh. Anything the student typed over the samples
-      // is left alone.
+      // Put the student's work back exactly as it was before the tour,
+      // including the hint and any follow-ups.
       onEnd: () => {
         tourRef.current = null;
-        if (!demo) return;
         setIsTourDemo(false);
         setTourPart("error");
-        setCode((current) =>
-          current === sample.code || current === sample.logic.code
-            ? ""
-            : current,
-        );
-        setStdin((current) =>
-          current === sample.logic.stdin ? studentStdin : current,
-        );
-        setExpected((current) =>
-          current === sample.logic.expected ? studentExpected : current,
-        );
-        setResult(null);
+        setCode(saved.code);
+        setStdin(saved.stdin);
+        setExpected(saved.expected);
+        setResult(saved.result);
+        setRanCode(saved.ranCode);
+        setRanStdin(saved.ranStdin);
         resetProgression();
-        setCheckedExpected("");
-        setOutputTab("output");
-        decorationsRef.current?.clear();
+        setHint(saved.hint);
+        setAnswer(saved.answer);
+        setOutputCheck(saved.outputCheck);
+        setCheckedExpected(saved.checkedExpected);
+        setRestoredSteps(saved.steps);
+        liveStepsRef.current = { key: "", steps: [] };
+        setOutputTab(saved.outputTab);
       },
     });
   };
 
   // Start the tour by itself the first time a student account opens the
-  // Student View. It waits until the saved session has loaded, so the editor
-  // already shows any saved code when the tour picks demo or describe-only.
+  // Student View. It waits until the saved session has loaded, so any saved
+  // work is set aside and put back by the tour, not loaded over it.
   // The ref stops it starting twice when React runs effects twice in development.
   const autoTourStartedRef = useRef(false);
   useEffect(() => {
@@ -1499,7 +1519,7 @@ function App() {
                               whose hint is made up. */}
                           {hint && result && !isTourDemo && (
                             <FollowUpHints
-                              key={`${ranCode}\n${hint.question}`}
+                              key={followUpKey}
                               code={ranCode}
                               stdin={ranStdin}
                               execution={result}
@@ -1510,7 +1530,17 @@ function App() {
                               saved={savedError}
                               initialSteps={restoredSteps}
                               composerHost={followUpComposerHost}
-                              onStep={(step) =>
+                              onStep={(step) => {
+                                const live = liveStepsRef.current;
+                                liveStepsRef.current = {
+                                  key: followUpKey,
+                                  steps: [
+                                    ...(live.key === followUpKey
+                                      ? live.steps
+                                      : []),
+                                    step,
+                                  ],
+                                };
                                 saveChat([
                                   {
                                     role: "student",
@@ -1524,8 +1554,8 @@ function App() {
                                       followup: step.response,
                                     },
                                   },
-                                ])
-                              }
+                                ]);
+                              }}
                               onShowAnswer={
                                 !answer && !isAnswerLoading && canAskForHint
                                   ? handleGetAnswer
