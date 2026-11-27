@@ -133,6 +133,8 @@ describe("expected behaviour", () => {
     localStorage.setItem("debugging-assistant.tour-status", "skipped");
     window.matchMedia = vi.fn().mockReturnValue({ matches: false });
     Element.prototype.scrollTo = vi.fn();
+    // jsdom has no scrollIntoView; the follow-up hints scroll to their latest reply.
+    Element.prototype.scrollIntoView = vi.fn();
   });
   afterEach(() => {
     cleanup();
@@ -195,7 +197,7 @@ describe("expected behaviour", () => {
     expect(screen.getByText("Looks like an off-by-one mistake")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Look at line 2" })).toBeTruthy();
 
-    await user.type(screen.getByPlaceholderText(/Reply to the question/), "idk{Enter}");
+    await user.type(screen.getByPlaceholderText(/Answer the question in your own words/), "idk{Enter}");
     expect(await screen.findByText(followUp.text)).toBeTruthy();
     expect(mockGetFollowUpHint).toHaveBeenCalledWith(
       CODE,

@@ -204,6 +204,8 @@ describe("saved hints", () => {
     localStorage.setItem("debugging-assistant.tour-status", "skipped");
     window.matchMedia = vi.fn().mockReturnValue({ matches: false });
     Element.prototype.scrollTo = vi.fn();
+    // jsdom has no scrollIntoView; the follow-up hints scroll to their latest reply.
+    Element.prototype.scrollIntoView = vi.fn();
   });
   afterEach(() => {
     cleanup();
@@ -231,7 +233,7 @@ describe("saved hints", () => {
       { position: 0, role: "assistant", body: { kind: "hint", text: hint.question, hint, check: null, expected: null } },
     ]);
 
-    await user.type(screen.getByPlaceholderText(/Reply to the question/), "idk{Enter}");
+    await user.type(screen.getByPlaceholderText(/Answer the question in your own words/), "idk{Enter}");
     await screen.findByText(followUp.text);
     expect(getFollowUpHint).toHaveBeenCalledWith(
       CODE, "a", crash, [{ question: hint.question, reply: "idk" }], undefined, saved,
@@ -270,7 +272,7 @@ describe("saved hints", () => {
     expect((screen.getByLabelText("Code editor") as HTMLTextAreaElement).value).toBe(CODE);
 
     // Carrying on: the new reply goes after the saved ones, with the run's input.
-    await user.type(screen.getByPlaceholderText(/Reply to the question/), "isupper?{Enter}");
+    await user.type(screen.getByPlaceholderText(/Answer the question in your own words/), "isupper?{Enter}");
     await screen.findByText("Next one");
     expect(getFollowUpHint).toHaveBeenCalledWith(
       CODE,

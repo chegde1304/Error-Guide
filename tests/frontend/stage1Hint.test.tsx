@@ -103,6 +103,8 @@ describe("stage 1 hint", () => {
     localStorage.setItem("debugging-assistant.tour-status", "skipped");
     window.matchMedia = vi.fn().mockReturnValue({ matches: false });
     Element.prototype.scrollTo = vi.fn();
+    // jsdom has no scrollIntoView; the follow-up hints scroll to their latest reply.
+    Element.prototype.scrollIntoView = vi.fn();
   });
   afterEach(() => {
     cleanup();
@@ -133,7 +135,7 @@ describe("stage 1 hint", () => {
     expect(screen.getByRole("button", { name: "Look at line 2" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Give me a hint/ })).toBeNull();
     // The student can answer it for a follow-up, but nothing is sent until they do.
-    expect(screen.getByPlaceholderText(/Reply to the question/)).toBeTruthy();
+    expect(screen.getByPlaceholderText(/Answer the question in your own words/)).toBeTruthy();
     expect(mockGetFollowUpHint).not.toHaveBeenCalled();
   });
 
@@ -168,7 +170,7 @@ describe("stage 1 hint", () => {
 
     const send = screen.getByRole("button", { name: /Send answer/ });
     expect((send as HTMLButtonElement).disabled).toBe(true);
-    await user.type(screen.getByPlaceholderText(/Reply to the question/), "line 2 looks odd");
+    await user.type(screen.getByPlaceholderText(/Answer the question in your own words/), "line 2 looks odd");
     await user.click(send);
 
     expect(await screen.findByText(followUp.text)).toBeTruthy();
@@ -178,7 +180,7 @@ describe("stage 1 hint", () => {
     ], undefined, SAVED);
 
     // Enter sends the next reply, with the whole conversation so far.
-    await user.type(screen.getByPlaceholderText(/Reply to the question/), "isvowel isnt a string method{Enter}");
+    await user.type(screen.getByPlaceholderText(/Answer the question in your own words/), "isvowel isnt a string method{Enter}");
     expect(await screen.findByText(answer.text)).toBeTruthy();
     expect(mockGetFollowUpHint).toHaveBeenLastCalledWith(CODE, "a", crash, [
       { question: hint.question, reply: "line 2 looks odd" },
@@ -186,7 +188,7 @@ describe("stage 1 hint", () => {
     ], undefined, SAVED);
     expect(screen.getByText(/HINT 3: WHAT'S GOING ON/)).toBeTruthy();
     // An answer ends the hints for this run.
-    expect(screen.queryByPlaceholderText(/Reply to the question/)).toBeNull();
+    expect(screen.queryByPlaceholderText(/Answer the question in your own words/)).toBeNull();
   });
 
   it("keeps the student's reply when the follow-up request fails", async () => {
@@ -198,9 +200,9 @@ describe("stage 1 hint", () => {
     await logInAsStudent(user);
     await runCode(user);
     await user.click(await screen.findByRole("button", { name: /Give me a hint/ }));
-    await user.type(await screen.findByPlaceholderText(/Reply to the question/), "no idea{Enter}");
+    await user.type(await screen.findByPlaceholderText(/Answer the question in your own words/), "no idea{Enter}");
     expect(await screen.findByText("Network Error")).toBeTruthy();
-    expect((screen.getByPlaceholderText(/Reply to the question/) as HTMLTextAreaElement).value).toBe("no idea");
+    expect((screen.getByPlaceholderText(/Answer the question in your own words/) as HTMLTextAreaElement).value).toBe("no idea");
   });
 
   it("explains the error in plain English instead of Python's message", async () => {

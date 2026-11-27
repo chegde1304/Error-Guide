@@ -122,6 +122,8 @@ describe("Socratic answer", () => {
     localStorage.setItem("debugging-assistant.tour-status", "skipped");
     window.matchMedia = vi.fn().mockReturnValue({ matches: false });
     Element.prototype.scrollTo = vi.fn();
+    // jsdom has no scrollIntoView; the follow-up hints scroll to their latest reply.
+    Element.prototype.scrollIntoView = vi.fn();
   });
   afterEach(() => {
     cleanup();
