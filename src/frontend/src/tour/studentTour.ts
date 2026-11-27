@@ -1,11 +1,14 @@
 /**
  * Intro tour for the Student View. Points out the main parts of the page
  * one at a time, using the data-tour markers in App.tsx. With an empty
- * editor it runs as a demo: it puts in sample code and the student runs it.
+ * editor it runs as a demo in two parts. First it puts in code that crashes
+ * and the student runs it. Then it puts in code that reads input and runs
+ * but prints the wrong thing: the tour types the input and the expected
+ * output for the student, who runs it and checks the output.
  */
 import { driver, type Driver, type DriveStep } from "driver.js";
 import "driver.js/dist/driver.css";
-import type { ExecutionResponse, Stage1Hint } from "../types";
+import type { ExecutionResponse, OutputCheck, Stage1Hint } from "../types";
 import { saveTourStatus } from "./tourStatus";
 
 type TourOptions = {
@@ -13,13 +16,31 @@ type TourOptions = {
   extension: string; // e.g. "py"
   demo: boolean; // true when the editor was empty, so sample code can be used
   onLoadSample: () => void; // puts the sample code in the editor
+  onLoadLogicSample: () => void; // puts the second sample and its input in
+  onFillExpected: () => void; // opens Expected behaviour and types in it
   onEnd: () => void; // tidies up after the tour, however it ends
 };
 
 // Broken sample code the tour puts in the editor, with the result Run shows
 // for it and the hint "Give me a hint" shows. Both are made up on the
 // frontend so tour runs never reach the backend.
-type TourSample = { code: string; result: ExecutionResponse; hint: Stage1Hint };
+// The logic sample is the second part: code that reads input and runs
+// without crashing, the input the tour types for it, the output the student
+// expected, and what checking the output and asking for a hint show.
+type LogicSample = {
+  code: string;
+  stdin: string;
+  expected: string;
+  result: ExecutionResponse;
+  check: OutputCheck;
+  hint: Stage1Hint;
+};
+type TourSample = {
+  code: string;
+  result: ExecutionResponse;
+  hint: Stage1Hint;
+  logic: LogicSample;
+};
 
 const sampleHint = (question: string, line: number): Stage1Hint => ({
   question,
@@ -27,6 +48,33 @@ const sampleHint = (question: string, line: number): Stage1Hint => ({
   error_line: line,
   cause_line: line,
   source: "fallback",
+});
+
+// The two numbers are joined as text instead of added, so 3 and 4 print 34
+// instead of 7. The same mistake in each language.
+const logicRun = (): ExecutionResponse => ({
+  stdout: "34\n",
+  stderr: "",
+  exit_code: 0,
+  status: null,
+  timed_out: false,
+  error: null,
+  error_id: null,
+});
+
+const logicCheck: OutputCheck = {
+  matches: false,
+  title: "Line 1 of the output is different",
+  message: 'You expected "7", but your program printed "34".',
+  first_diff: 1,
+  expected_line: "7",
+  actual_line: "34",
+};
+
+const logicHint = (question: string, line: number): Stage1Hint => ({
+  ...sampleHint(question, line),
+  category: "calculation",
+  category_label: "a calculation mistake",
 });
 
 const tourSamples: Record<string, TourSample> = {
@@ -53,6 +101,17 @@ const tourSamples: Record<string, TourSample> = {
       "On line 2 you ask for numbers[3]. How many items are in numbers, and what position number does Python give the first one?",
       2,
     ),
+    logic: {
+      code: "first = input()\nsecond = input()\nprint(first + second)\n",
+      stdin: "3\n4",
+      expected: "7",
+      result: logicRun(),
+      check: logicCheck,
+      hint: logicHint(
+        "On line 3 you use + on first and second. What type of value does input() give you back, and what does + do with two of those?",
+        3,
+      ),
+    },
   },
   Java: {
     code:
@@ -84,6 +143,27 @@ const tourSamples: Record<string, TourSample> = {
       "On line 4 you ask for numbers[3]. How many items are in numbers, and what index does Java give the first one?",
       4,
     ),
+    logic: {
+      code:
+        "import java.util.Scanner;\n" +
+        "\n" +
+        "public class Main {\n" +
+        "    public static void main(String[] args) {\n" +
+        "        Scanner in = new Scanner(System.in);\n" +
+        "        String first = in.nextLine();\n" +
+        "        String second = in.nextLine();\n" +
+        "        System.out.println(first + second);\n" +
+        "    }\n" +
+        "}\n",
+      stdin: "3\n4",
+      expected: "7",
+      result: logicRun(),
+      check: logicCheck,
+      hint: logicHint(
+        "On line 8 you use + on first and second. What type are they, and what does + do with two values of that type?",
+        8,
+      ),
+    },
   },
   JavaScript: {
     code: "const numbers = [1, 2, 3];\nconsole.log(numbers[3].toFixed(1));\n",
@@ -109,6 +189,21 @@ const tourSamples: Record<string, TourSample> = {
       "On line 2 you ask for numbers[3]. How many items are in numbers, and what index does JavaScript give the first one?",
       2,
     ),
+    logic: {
+      code:
+        'const lines = require("fs").readFileSync(0, "utf8").split("\\n");\n' +
+        "const first = lines[0];\n" +
+        "const second = lines[1];\n" +
+        "console.log(first + second);\n",
+      stdin: "3\n4",
+      expected: "7",
+      result: logicRun(),
+      check: logicCheck,
+      hint: logicHint(
+        "On line 4 you use + on first and second. What type of value did you read them in as, and what does + do with two of those?",
+        4,
+      ),
+    },
   },
 };
 
@@ -118,6 +213,9 @@ export const getTourSample = (languageLabel: string): TourSample =>
 
 // Marker for the Run step, so App can tell when the tour is waiting on Run.
 export const tourRunStep = '[data-tour="run"]';
+// Marker for the "Check my output" step, so App can tell when the tour is
+// waiting on the check.
+export const tourCheckStep = '[data-tour="check-output"]';
 
 // Whether an element is on screen right now. The upload button goes once
 // there is code in the editor, and the divider is hidden on smaller screens.
@@ -131,7 +229,14 @@ const ifOnScreen = (step: DriveStep): DriveStep[] =>
   typeof step.element === "string" && isOnScreen(step.element) ? [step] : [];
 
 const buildSteps = (options: TourOptions, tour: Driver): DriveStep[] => {
-  const { languageLabel, extension, demo, onLoadSample } = options;
+  const {
+    languageLabel,
+    extension,
+    demo,
+    onLoadSample,
+    onLoadLogicSample,
+    onFillExpected,
+  } = options;
 
   const welcome: DriveStep = {
     popover: {
@@ -176,6 +281,15 @@ const buildSteps = (options: TourOptions, tour: Driver): DriveStep[] => {
       welcome,
       editor,
       {
+        element: '[data-tour="stdin"]',
+        popover: {
+          title: "Input for your program",
+          description:
+            "If your program asks for input, type it here before you run it, one line for each time it asks.",
+          side: "top",
+        },
+      },
+      {
         element: tourRunStep,
         popover: {
           title: "Run your code",
@@ -189,10 +303,19 @@ const buildSteps = (options: TourOptions, tour: Driver): DriveStep[] => {
         popover: {
           title: "See what happened",
           description:
-            "Anything your program prints shows up here. If it crashes, the error appears in red.",
+            "Anything your program prints shows up here. If it crashes, the error appears in red. If it runs without crashing, an Expected behaviour tab appears here too.",
           side: "top",
         },
       },
+      ...ifOnScreen({
+        element: '[data-tour="expected-tab"]',
+        popover: {
+          title: "Expected behaviour",
+          description:
+            "Type what you expected your program to print and check it. If the output is different, you can ask for a hint about where it goes wrong.",
+          side: "bottom",
+        },
+      }),
       {
         element: '[data-tour="assistant"]',
         popover: {
@@ -256,7 +379,61 @@ const buildSteps = (options: TourOptions, tour: Driver): DriveStep[] => {
       popover: {
         title: "Ask for a hint",
         description:
-          "A hint is a question about your code. It points you at what to check, without giving the answer away, so you find the fix yourself.",
+          "A hint is a question about your code. It points you at what to check, without giving the answer away, so you find the fix yourself. Click Next to try a program that doesn't crash but prints the wrong thing.",
+        side: "left",
+        onNextClick: () => {
+          onLoadLogicSample();
+          tour.moveNext();
+        },
+      },
+    },
+    {
+      element: '[data-tour="stdin"]',
+      popover: {
+        title: "Input for your program",
+        description:
+          "This new program asks for two numbers and adds them. When a program asks for input, type it here, one line for each time it asks. We've typed 3 and 4 for you.",
+        side: "top",
+        showButtons: ["next", "close"], // the first part's result is gone
+      },
+    },
+    {
+      element: tourRunStep,
+      disableActiveInteraction: false, // the student clicks Run here
+      popover: {
+        title: "Run it",
+        description:
+          "Click Run. The program gets 3 and 4 as its input.",
+        side: "bottom",
+        showButtons: ["close"], // App moves the tour on once the result shows
+      },
+    },
+    {
+      element: '[data-tour="output"]',
+      onHighlightStarted: () => onFillExpected(),
+      popover: {
+        title: "Expected behaviour",
+        description:
+          "No crash this time, but is 34 right? Some mistakes don't stop a program. In the Expected behaviour tab you type what you expected it to print. We've typed 7, since 3 + 4 is 7.",
+        side: "top",
+      },
+    },
+    {
+      element: tourCheckStep,
+      disableActiveInteraction: false, // the student clicks the button here
+      popover: {
+        title: "Check the output",
+        description: "Click Check my output to compare it with what you expected.",
+        side: "top",
+        showButtons: ["close"], // App moves the tour on once the check shows
+      },
+    },
+    {
+      element: '[data-tour="logic-error"]',
+      popover: {
+        title: "Where it goes wrong",
+        description:
+          "This shows where the output is different from what you expected. You can ask for a hint here too, about why it prints 34.",
         side: "left",
       },
     },

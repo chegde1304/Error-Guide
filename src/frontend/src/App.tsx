@@ -38,6 +38,7 @@ import type {
 import {
   getTourSample,
   startStudentTour,
+  tourCheckStep,
   tourRunStep,
 } from "./tour/studentTour";
 import { hasSeenTour } from "./tour/tourStatus";
@@ -224,6 +225,9 @@ function App() {
   // True while the intro tour has sample code in the editor. Run then shows
   // a made-up result instead of calling the backend.
   const [isTourDemo, setIsTourDemo] = useState(false);
+  // Which part of the demo is on: the code that crashes, or the code that
+  // reads input and prints the wrong thing (a logic error).
+  const [tourPart, setTourPart] = useState<"error" | "logic">("error");
 
   const selectedCourse = studentSession?.course ?? "";
 
@@ -264,6 +268,7 @@ function App() {
     setRestoredSteps([]);
     setSplit(getSavedSplit(sessionId));
     setIsTourDemo(false);
+    setTourPart("error");
     setSyncedSessionId(null);
   }
 
@@ -436,6 +441,13 @@ function App() {
     if (tour.getActiveStep()?.element === tourRunStep) tour.moveNext();
   }, [result, isTourDemo]);
 
+  // The same for the "Check my output" step, once the sample check shows.
+  useEffect(() => {
+    const tour = tourRef.current;
+    if (!isTourDemo || !outputCheck || !tour?.isActive()) return;
+    if (tour.getActiveStep()?.element === tourCheckStep) tour.moveNext();
+  }, [outputCheck, isTourDemo]);
+
   const handleEditorMount: OnMount = (editor) => {
     editorRef.current = editor;
   };
@@ -551,7 +563,12 @@ function App() {
     if (isTourDemo) {
       setApiError(null);
       resetProgression();
-      setResult({ ...getTourSample(editorLanguage.label).result });
+      const sample = getTourSample(editorLanguage.label);
+      setResult({
+        ...(tourPart === "logic" ? sample.logic.result : sample.result),
+      });
+      setRanStdin(stdin);
+      setOutputTab("output");
       return;
     }
     if (!code.trim()) {
@@ -603,27 +620,60 @@ function App() {
   const startTour = () => {
     const demo = !code.trim();
     const sample = getTourSample(editorLanguage.label);
+    // Put back after the demo, which types its own input and expected output.
+    const studentStdin = stdin;
+    const studentExpected = expected;
     setIsTourDemo(demo);
     if (demo) {
+      setTourPart("error");
       setResult(null);
-      setHint(null);
-      setAnswer(null);
+      resetProgression();
+      setOutputTab("output");
     }
     tourRef.current = startStudentTour({
       languageLabel: editorLanguage.label,
       extension: editorLanguage.extension,
       demo,
       onLoadSample: () => setCode(sample.code),
-      // Remove the sample code and its made-up result so the student starts
-      // fresh. Code the student typed over the sample is left alone.
+      // Second part: code that reads input and runs, with its input typed in.
+      onLoadLogicSample: () => {
+        setTourPart("logic");
+        setCode(sample.logic.code);
+        setStdin(sample.logic.stdin);
+        setExpected("");
+        setResult(null);
+        resetProgression();
+        setOutputTab("output");
+        decorationsRef.current?.clear();
+      },
+      // Opens the Expected behaviour tab with the expected output typed in.
+      onFillExpected: () => {
+        setExpected(sample.logic.expected);
+        setOutputTab("expected");
+      },
+      // Remove the sample code, input, expected output and made-up results so
+      // the student starts fresh. Anything the student typed over the samples
+      // is left alone.
       onEnd: () => {
         tourRef.current = null;
         if (!demo) return;
         setIsTourDemo(false);
-        setCode((current) => (current === sample.code ? "" : current));
+        setTourPart("error");
+        setCode((current) =>
+          current === sample.code || current === sample.logic.code
+            ? ""
+            : current,
+        );
+        setStdin((current) =>
+          current === sample.logic.stdin ? studentStdin : current,
+        );
+        setExpected((current) =>
+          current === sample.logic.expected ? studentExpected : current,
+        );
         setResult(null);
-        setHint(null);
-        setAnswer(null);
+        resetProgression();
+        setCheckedExpected("");
+        setOutputTab("output");
         decorationsRef.current?.clear();
       },
     });
@@ -682,6 +732,12 @@ function App() {
 
   const handleCheckOutput = () => {
     if (!result || !ranOk || !expected.trim()) return;
+    // During the intro tour, show the sample check without calling the backend.
+    if (isTourDemo) {
+      setOutputCheck(getTourSample(editorLanguage.label).logic.check);
+      setCheckedExpected(expected);
+      return;
+    }
     startNewConversation();
     saveState(ranCode, result, ranStdin, expected);
     void runOutputCheck(ranCode, result, expected);
@@ -700,7 +756,8 @@ function App() {
     if (!result || !canAskForHint) return;
     // During the intro tour, show the sample hint without calling the backend.
     if (isTourDemo) {
-      setHint(getTourSample(editorLanguage.label).hint);
+      const sample = getTourSample(editorLanguage.label);
+      setHint(isLogicError ? sample.logic.hint : sample.hint);
       return;
     }
     const requestSessionId = sessionId;
@@ -1028,11 +1085,11 @@ function App() {
                       Styled like the editor above, including its theme background. */}
                   <div
                     data-tour="output"
-                    className="student-panel card flex min-h-55 flex-col overflow-hidden rounded-box border border-base-300 bg-base-200 shadow-sm lg:min-h-0 lg:flex-1"
+                    className="student-panel card flex min-h-55 flex-col overflow-hidden rounded-box border border-base-300 bg-base-200 shadow-sm lg:min-h-52 lg:flex-1"
                   >
                     {/* The Expected behaviour tab appears once a run finishes
                         without an error, for checking the output (logic errors). */}
-                    {ranOk && !isLoading && !isTourDemo ? (
+                    {ranOk && !isLoading ? (
                       <div
                         role="tablist"
                         aria-label="Output panel"
@@ -1072,13 +1129,12 @@ function App() {
                     )}
                     {ranOk &&
                       !isLoading &&
-                      !isTourDemo &&
                       outputTab === "expected" && (
                         <div
                           role="tabpanel"
                           id="expected-panel"
                           aria-labelledby="expected-tab"
-                          className="flex flex-1 flex-col"
+                          className="flex min-h-0 flex-1 flex-col"
                         >
                           <ExpectedOutput
                             value={expected}
@@ -1091,12 +1147,7 @@ function App() {
                       )}
                     <div
                       id="output-panel"
-                      hidden={
-                        ranOk &&
-                        !isLoading &&
-                        !isTourDemo &&
-                        outputTab === "expected"
-                      }
+                      hidden={ranOk && !isLoading && outputTab === "expected"}
                       ref={outputRef}
                       role="log"
                       aria-label="Program output"
@@ -1324,11 +1375,7 @@ function App() {
                         <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-x-hidden overflow-y-auto p-3 sm:p-4">
                           {!canAskForHint &&
                             !isLoading &&
-                            !(
-                              ranOk &&
-                              !isTourDemo &&
-                              !outputCheck?.matches
-                            ) && (
+                            !(ranOk && !outputCheck?.matches) && (
                               <div className="flex flex-1 flex-col items-center justify-center gap-2 text-center text-base opacity-50 sm:flex-row sm:text-lg">
                                 <span>
                                   {outputCheck?.matches
@@ -1344,7 +1391,6 @@ function App() {
                           {/* The run finished, but has the output been checked yet?
                               Logic errors don't stop the program, so ask. */}
                           {ranOk &&
-                            !isTourDemo &&
                             !outputCheck &&
                             !isChecking &&
                             !isLoading && (
